@@ -65,6 +65,7 @@ function settingsDrawer() {
             <label class="checkbox_label"><input type="checkbox" data-angc="syncHero" ${s.syncHero ? 'checked' : ''}> Основной костюм → Life → Герои (кадры)</label>
             <label class="checkbox_label"><input type="checkbox" data-angc="fx" ${s.fx ? 'checked' : ''}> Анимации</label>
             <label>Боекомплект модели <select data-angc="prompt">${opt('auto', s.prompt, 'когда есть что сказать')}${opt('always', s.prompt, 'всегда')}${opt('off', s.prompt, 'выкл')}</select></label>
+            <label>Тайники комнаты — модели <select data-angc="stashNote">${opt('fight', s.stashNote, 'когда стреляют и дерутся')}${opt('always', s.stashNote, 'всегда, если сцена в комнате с тайником')}${opt('off', s.stashNote, 'выкл')}</select></label>
             <label>Магазин, набор и инсайты <select data-angc="model">${opt('deep', s.model, 'умная модель Life')}${opt('chron', s.model, 'модель Летописца')}</select></label>
             <small>Палочка или пульт Life → «Ангар», команда <code>/angar</code> (arm · gar · lab · suit · shop). Нужен Life.</small>
             <div class="menu_button" id="ang_open" style="margin-top:6px">Открыть</div>
@@ -101,6 +102,10 @@ globalThis.Angar = {
     openLab: (id = null) => U.open('lab', id),
     hasLab: () => !!C.cfg().on && C.cfg().artur !== false,
     projects: () => { try { return C.projectsNow().map(p => ({ id: p.id, name: p.name, field: p.field, stage: C.projStage(p), pct: C.projPct(p), dead: !!p.dead })); } catch { return []; } },
+    // 0.5 — для Дома: тайники по комнатам (вещи в них — вещи Оружейной), завести тайник, квартирмейстер «Тайники дома»
+    stashesIn: (room) => { try { return C.stashesIn(room); } catch (e) { console.warn('[Ангар] тайники', e); return []; } },
+    addStash: (room, name, o = {}) => { const st = C.homeStash(room, name, o); try { U.renderSoon(); } catch { /* */ } return st?.id || ''; },
+    openKit: (who, scen = 'home') => U.openKit(who, scen),
 };
 
 /** Лаба Арта переезжает сюда, как только чат открыт (иначе обе лабы считали бы работу по постам). */

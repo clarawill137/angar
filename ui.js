@@ -172,6 +172,16 @@ export function open(hall = null, id = null) {
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
     if (id) setTimeout(() => openSheetFor(hall, id), 60);
 }
+/** 0.5: квартирмейстер сразу на сценарии (для Дома: «Тайники дома» для Баки или Хеди). */
+export function openKit(who = '', scen = 'now') {
+    open('arm');
+    setTimeout(() => {
+        const k = kitFor(who || C.userName());
+        if (D.KIT_SCEN.some(x => x.id === scen) && k.scen !== scen) { k.scen = scen; k.res = null; k.pick = new Set(); }
+        ui.kit = k;
+        modal('kit');
+    }, 90);
+}
 export function close() {
     const dlg = document.getElementById('ang-dialog');
     if (!dlg) return;
@@ -774,23 +784,27 @@ function kitSheet() {
         const RS = D.kitScen(r.scen);
         const items = C.arr(r.items).map((x, i) => ({ x, i }));
         const onBody = items.filter(({ x }) => x.slot), off = items.filter(({ x }) => !x.slot);
-        const itemRow = ({ x, i }) => row(`i${i}`, x, D.kindOf(x.kind)[2], [x.model, x.caliber, x.slot ? D.slotById(x.slot)?.short : (x.where || 'дома')].filter(Boolean).join(' · '));
+        const H = RS.home ? C.domHome() : null;
+        const roomName = (id) => H?.rooms.find(q => q.id === id)?.name || '';
+        const itemRow = ({ x, i }) => row(`i${i}`, x, D.kindOf(x.kind)[2], RS.home
+            ? [x.homemade ? 'самоделка' : x.model, roomName(x.room), x.stash || x.where].filter(Boolean).join(' · ')
+            : [x.model, x.caliber, x.slot ? D.slotById(x.slot)?.short : (x.where || 'дома')].filter(Boolean).join(' · '));
         const logic = [...C.arr(r.items), ...C.arr(r.vehicles), ...C.arr(r.suits)].filter(x => x.src !== 'story').length;
         const all = C.arr(r.items).length + C.arr(r.vehicles).length + C.arr(r.suits).length;
         res = `${sec(`Набор · ${esc(RS.name)}`, `логика ${logic} из ${all}`)}
         ${r.why ? `<p class="ang-note">${esc(r.why)}</p>` : ''}
         ${onBody.length ? `${sec(RS.carry ? 'При себе' : 'На теле, когда выйдет', String(onBody.length))}<div class="ang-list">${onBody.map(itemRow).join('')}</div>` : ''}
-        ${off.length ? `${sec('Дома, в машине, в тайниках', String(off.length))}<div class="ang-list">${off.map(itemRow).join('')}</div>` : ''}
+        ${off.length ? `${sec(RS.home ? 'По тайникам' : 'Дома, в машине, в тайниках', String(off.length))}<div class="ang-list">${off.map(itemRow).join('')}</div>` : ''}
         ${C.arr(r.vehicles).length ? `${sec('Техника')}<div class="ang-list">${C.arr(r.vehicles).map((x, i) => row(`v${i}`, x, D.vkindOf(x.kind)[2], [x.model, x.where].filter(Boolean).join(' · '))).join('')}</div>` : ''}
         ${C.arr(r.suits).length ? `${sec('Костюмы')}<div class="ang-list">${C.arr(r.suits).map((x, i) => row(`s${i}`, x, 'shield', D.SKINDS.find(q => q[0] === x.kind)?.[1] || x.kind)).join('')}</div>` : ''}
-        ${RS.carry ? '' : '<div class="ang-hint">Вещи лягут в Оружейную, а то, что носят на теле, — на стол: «Собраться», когда выходите.</div>'}
-        <div class="ang-actions">${btn('kitAdd', `${ic(RS.carry ? 'plus' : 'table')} ${RS.carry ? 'Добавить выбранное' : 'На стол, к выходу'} (${k.pick.size})`, '', 'primary wide')}${btn('kitAlt', going ? spin : ic('dice'), 'title="Другой вариант"', 'ico ghost')}</div>`;
+        ${RS.home ? `<div class="ang-hint">Вещи лягут в Оружейную, каждая — в свой тайник: ${H ? 'комнаты Дома, их видно и в Доме' : 'Оружейная → Тайники'}.</div>` : RS.carry ? '' : '<div class="ang-hint">Вещи лягут в Оружейную, а то, что носят на теле, — на стол: «Собраться», когда выходите.</div>'}
+        <div class="ang-actions">${btn('kitAdd', `${ic(RS.home ? 'vault' : RS.carry ? 'plus' : 'table')} ${RS.home ? 'Разложить по тайникам' : RS.carry ? 'Добавить выбранное' : 'На стол, к выходу'} (${k.pick.size})`, '', 'primary wide')}${btn('kitAlt', going ? spin : ic('dice'), 'title="Другой вариант"', 'ico ghost')}</div>`;
     }
     return `<div class="ang-sheet">${sheetHead(`${ic('sparkles')} Квартирмейстер`)}
     <div class="ang-hint">Собирает не то, что уже мелькало, а то, что он взял бы сам: сначала досье — стиль боя, навыки, тело, характер, — потом набор под сценарий. У каждой вещи — почему именно ему; что из истории — помечено.</div>
     ${whoChips(k.who, 'kitWho')}
     <div class="ang-chips">${D.KIT_SCEN.map(x => `<button class="ang-chip${x.id === S.id ? ' on' : ''}" data-g="kitScen" data-v="${x.id}">${ic(x.ico)} ${esc(x.name)}</button>`).join('')}</div>
-    ${field('Уточнить (необязательно)', `<input data-gf="kit:ask" data-id="k" value="${esc(k.ask || '')}" placeholder="${S.id === 'cover' ? 'журналистка на конференции в Праге, рамка в отеле' : S.id === 'job' ? 'ночью на склад в Остраве, тихо' : 'куда и зачем'}">`)}
+    ${field('Уточнить (необязательно)', `<input data-gf="kit:ask" data-id="k" value="${esc(k.ask || '')}" placeholder="${S.id === 'cover' ? 'журналистка на конференции в Праге, рамка в отеле' : S.id === 'job' ? 'ночью на склад в Остраве, тихо' : S.home ? 'в детской — ничего острого; кухня — её' : 'куда и зачем'}">`)}
     ${dossierCard(k.who, d)}
     <div class="ang-actions">${btn('kitGo', going ? `${spin} Квартирмейстер думает…` : `${ic('sparkles')} Собрать: ${esc(S.name.toLowerCase())}`, '', 'primary wide')}${d ? btn('kitFresh', ic('refresh'), 'title="Собрать досье заново"', 'ico ghost') : ''}</div>
     ${res}</div>`;
@@ -1099,8 +1113,19 @@ const HANDLERS = {
         C.toast('success', 'Собрались — сборы уйдут в следующий пост');
     },
     // тайники
-    newStash: () => form('Тайник', [{ k: 'name', label: 'Название', ph: 'сейф в спальне / под половицей / ячейка на вокзале' }, { k: 'place', label: 'Где', ph: 'квартира над лавкой Марко' }, { k: 'note', label: 'Заметка', ph: 'кто знает', type: 'area', rows: 2 }, { k: 'secret', label: 'Секретный', type: 'select', v: '1', list: [['1', 'да'], ['', 'нет']] }],
-        (v) => { if (!v.name.trim()) return false; C.M().stashes.push({ id: C.uid(), name: v.name.trim(), place: v.place.trim(), note: v.note.trim(), secret: !!v.secret }); after(); return true; }),
+    newStash: () => {
+        const H = C.domHome();
+        form('Тайник', [
+            ...(H ? [{ k: 'room', label: 'Комната Дома', type: 'select', v: '', list: [['', '— не в доме'], ...H.rooms.map(r => [r.id, r.name])] }] : []),
+            { k: 'name', label: H ? 'Где именно' : 'Название', ph: H ? 'под подушкой дивана / в морозилке / за решёткой вентиляции' : 'сейф в спальне / под половицей / ячейка на вокзале' },
+            { k: 'place', label: 'Где (если не в доме)', ph: 'ячейка на вокзале в Бруклине' },
+            { k: 'note', label: 'Заметка', ph: 'кто знает', type: 'area', rows: 2 }, { k: 'secret', label: 'Секретный', type: 'select', v: '1', list: [['1', 'да'], ['', 'нет']] }],
+        (v) => {
+            if (!v.name.trim()) return false;
+            if (v.room) { C.homeStash(v.room, v.name, { note: v.note.trim(), secret: !!v.secret }); after(); return true; }
+            C.M().stashes.push({ id: C.uid(), name: v.name.trim(), place: v.place.trim(), note: v.note.trim(), secret: !!v.secret }); after(); return true;
+        });
+    },
     stashEdit: (el) => { const st = C.stashById(el.dataset.id); form('Тайник', [{ k: 'name', label: 'Название', v: st.name }, { k: 'place', label: 'Где', v: st.place }, { k: 'note', label: 'Заметка', v: st.note, type: 'area', rows: 2 }], (v) => { const old = st.name; st.name = v.name.trim() || st.name; st.place = v.place.trim(); st.note = v.note.trim(); if (old !== st.name) for (const it of C.M().items) if (C.norm(C.dyn(it.id)?.where) === C.norm(old)) C.setDyn(it.id, { where: st.name }); after(); return true; }); },
     stashPut: (el) => { const place = el.dataset.v; const list = C.M().items.filter(it => C.norm(C.dyn(it.id)?.where) !== C.norm(place)); pick(`Положить: ${place}`, list.map(it => ({ ico: D.kindOf(it.kind)[2], t: it.name, s: C.short(it.owner), id: it.id })), (x) => { C.setDyn(x.id, { where: place, hands: false }); after(); closeModal(); }); },
     // тир
@@ -1169,6 +1194,25 @@ const HANDLERS = {
     kitAdd: () => {
         const k = ui.kit; const r = k.res; if (!r) return;
         const S = D.kitScen(r.scen);
+        if (S.home) {
+            // 0.5: тайники дома — каждая вещь в свой тайник (комната Дома + место); на стол ничего
+            let n = 0;
+            C.arr(r.items).forEach((x, i) => {
+                if (!k.pick.has(`i${i}`)) return;
+                const it = C.normItem({ ...x, owner: k.who, slot: '' }, { src: 'ai', owner: k.who });
+                const st = x.room ? C.homeStash(x.room, x.stash || 'тайник') : null;
+                it.where = st ? st.name : (x.stash || x.where || 'дома');
+                it.base.where = it.where;
+                C.addItem(it); n++;
+            });
+            C.logFeed(`Квартирмейстер · тайники дома для ${C.short(k.who)}: ${n}`, 'ai');
+            ui.who = k.who;
+            closeModal();
+            go('arm', 'stash');
+            after();
+            C.toast('success', `По тайникам: ${n}`);
+            return;
+        }
         const t = C.M().table;
         let n = 0;
         const laid = [];

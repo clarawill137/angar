@@ -13,7 +13,7 @@ export function setApi(a) { A = a; }
 
 const ctx = () => SillyTavern.getContext();
 export const MODULE = 'angar';
-export const VERSION = '0.4.3';
+export const VERSION = '0.5.0';
 
 // ───────────── мелочи ─────────────
 
@@ -64,6 +64,7 @@ const DEF = {
     eraMode: 'auto',
     syncHero: true,       // основной костюм → Life → Герои (кадры видят костюм)
     artur: true,          // лаба Арта открывается тут
+    stashNote: 'fight',   // 0.5: тайники комнаты — модели: fight — когда стреляют и дерутся; always; off
 };
 
 export function cfg() {
@@ -397,6 +398,51 @@ export const projById = (id) => M().projects.find(x => x.id === id) || null;
 export const matById = (id) => M().materials.find(x => x.id === id) || null;
 export const stashById = (id) => M().stashes.find(x => x.id === id) || null;
 
+// ───────────── 0.5: тайники по дому (расширение «Дом») ─────────────
+// Тайник с комнатой: { id, name: «Гостиная: под подушкой дивана», place, note, secret, room: id комнаты Дома, home: id дома }.
+// Имя с комнатой — потому что вещь лежит в тайнике по имени (where), а «под подушкой» бывает и в спальне.
+
+/** Дом эпохи от Дома: { id, place, rooms: [{ id, name }] } или null (Дома нет). */
+export function domHome() { try { const h = globalThis.Dom?.home?.(); return h && Array.isArray(h.rooms) && h.rooms.length ? h : null; } catch { return null; } }
+const spotOf = (name) => { const s = str(name); const i = s.indexOf(':'); return i > 0 ? s.slice(i + 1).trim() || s : s; };
+/** Тайник в комнате Дома: найти по комнате и месту или завести. */
+export function homeStash(roomId, name, { note = '', secret = true } = {}) {
+    const h = domHome();
+    const r = h?.rooms.find(x => x.id === roomId);
+    if (!r) return null;
+    const spot = cut(spotOf(name) || 'тайник', 60);
+    const full = `${r.name}: ${spot}`;
+    const m = M();
+    let st = m.stashes.find(x => x.room === roomId && (!x.home || x.home === h.id) && norm(spotOf(x.name)) === norm(spot));
+    if (!st) { st = { id: uid(), name: full, place: `${h.place} · ${r.name}`, note: cut(str(note), 200), secret: !!secret, room: roomId, home: h.id }; m.stashes.push(st); touch(); }
+    return st;
+}
+/** Тайники комнаты Дома и что в них лежит (сломанное и потерянное — нет). */
+export function stashesIn(roomId) {
+    const h = domHome();
+    const r = h?.rooms.find(x => x.id === roomId);
+    if (!r) return [];
+    const W = world();
+    const m = M();
+    const pre = norm(`${r.name}:`);
+    return m.stashes.filter(x => (x.room === roomId && (!x.home || x.home === h.id)) || (!x.room && norm(x.name).startsWith(pre))).map(x => ({
+        id: x.id, name: x.name, spot: spotOf(x.name), secret: !!x.secret, note: x.note || '',
+        items: m.items.filter(it => { const d = W.items.get(it.id); return d && norm(d.where) === norm(x.name) && !d.hands && !['lost', 'broken'].includes(d.state); })
+            .map(it => ({ id: it.id, name: it.name, kind: it.kind, kindName: D.kindName(it.kind), owner: it.owner, img: it.img || '', homemade: !!it.homemade })),
+    }));
+}
+/** Модели: тайники комнаты, где сцена, — чтобы в драке рука шла туда, где правда лежит. */
+export function stashLine() {
+    const c = cfg();
+    if (c.stashNote === 'off') return '';
+    let room = '';
+    try { room = globalThis.Dom?.roomOf?.(clock().loc) || ''; } catch { /* */ }
+    if (!room) return '';
+    const list = stashesIn(room).filter(x => x.items.length);
+    if (!list.length) return '';
+    return `[Тайники в этой комнате (знают только хозяева; достают, только если до этого дойдёт по сцене): ${list.map(x => `${x.spot} — ${x.items.map(it => `${it.name}${it.owner ? ` (${short(it.owner)})` : ''}`).join(', ')}`).join('; ')}]`;
+}
+
 const STAT_KEYS = ['dmg', 'acc', 'range', 'conceal', 'noise', 'reliab'];
 function cleanStats(s) {
     const o = {};
@@ -421,6 +467,7 @@ export function normItem(x, defaults = {}) {
         slot: D.slotById(str(x?.slot)) ? str(x.slot) : '', where: cut(str(x?.where), 80),
         qty: Math.max(0, Math.round(num(x?.qty, ['ammo', 'throw', 'explosive'].includes(kind) ? (kind === 'ammo' ? 50 : 2) : 1))),
     };
+    if (x?.homemade) it.homemade = true;   // 0.5: самоделка Хеди для дома (не проект лабы)
     if (kind === 'gadget' || kind === 'nonlethal' || x?.gadget) {
         const g = x?.gadget || {};
         it.gadget = {
@@ -1246,6 +1293,7 @@ export function promptNote(type) {
             if (kinds.length) parts.push(`[Если попали — ${kinds.slice(0, 4).map(k => D.WOUND[k]).join('; ')}. Бронежилет не делает неуязвимым: синяк, треснувшее ребро, сбитое дыхание.]`);
         }
     }
+    try { const sl = c.stashNote !== 'off' && (fight || c.stashNote === 'always') ? stashLine() : ''; if (sl) parts.push(sl); } catch (e) { console.warn('[Ангар] тайники', e); }
     if (veh.length) parts.push(`[Техника рядом: ${veh.join(' | ')}. Бензин и урон считаются, машина сама не чинится.]`);
     if (suits.length) parts.push(`[Костюмы: ${suits.join(' | ')}]`);
     if (dice.length) parts.push(`[Ангар · кубик на этот ответ: ${dice.join('; ')}. Исход решён, не меняй его и не называй кубиков.]`);
@@ -1594,11 +1642,20 @@ const ownedLine = (who) => {
 };
 const SRC_WORD = { logic: 'логика', story: 'из истории' };
 const KIT_EXTRA = '"why":"почему именно ему — одной фразой, через его навык, тело, характер или привычку","src":"logic|story"';
-function normKitList(list, n) {
-    return arr(list).filter(x => x && str(x.name)).slice(0, n).map(x => ({
-        ...x, name: cut(str(x.name), 80), why: cut(str(x.why), 240), src: x.src === 'story' ? 'story' : 'logic',
-        slot: D.slotById(str(x.slot)) ? str(x.slot) : '', where: cut(str(x.where), 80),
-    }));
+function normKitList(list, n, rooms = null) {
+    return arr(list).filter(x => x && str(x.name)).slice(0, n).map(x => {
+        const o = {
+            ...x, name: cut(str(x.name), 80), why: cut(str(x.why), 240), src: x.src === 'story' ? 'story' : 'logic',
+            slot: D.slotById(str(x.slot)) ? str(x.slot) : '', where: cut(str(x.where), 80),
+        };
+        if (rooms) {   // тайники дома: не на теле, комната — из списка Дома, место — коротко
+            o.slot = '';
+            o.room = rooms.some(r => r.id === str(x.room)) ? str(x.room) : (rooms.find(r => norm(r.name) === norm(str(x.room)))?.id || '');
+            o.stash = cut(str(x.stash), 60);
+            o.homemade = !!x.homemade;
+        }
+        return o;
+    });
 }
 
 /** Набор от квартирмейстера: досье бойца → набор под сценарий. fresh — досье заново; alt — другой вариант. */
@@ -1608,8 +1665,13 @@ export async function kitGen(who, { scen = 'now', ask = '', fresh = false, alt =
     const dos = fresh ? null : dossierOf(who);
     const e = era();
     const lab = projectsNow().filter(p => !p.dead && projStage(p) >= D.STAGES.length - 1 && ['gadget', 'weapon', 'ammo', 'armor', 'med', 'other'].includes(p.out)).map(p => p.name);
-    const max = S.id === 'war' ? 14 : S.id === 'cover' ? 9 : 12;
-    const sys = `Ты — квартирмейстер и инструктор ролевой истории God Complex (шпионы, агенты, герои). Собери набор персонажа «${who}» — НЕ список того, что уже мелькало в истории, а то, что такой человек с его стилем боя, навыками, телом, характером и привычками реально взял бы ${S.ask}.
+    const max = S.id === 'war' ? 14 : S.id === 'cover' ? 9 : S.home ? 10 : 12;
+    const home = S.home ? domHome() : null;
+    const inventor = same(who, userName()) || /хеди|hedy/i.test(who) || /инжен|изобрет|гени/i.test(dos ? dossierLine(dos) : '');
+    const homeRule = !S.home ? '' : `
+Сценарий «Тайники дома». Всё — НЕ на теле (slot ""): каждая вещь лежит в тайнике ${home ? 'в одной из комнат их дома: room — id комнаты из списка ниже' : 'дома: where — где именно'}, stash — где именно в комнате, 2–6 слов, конкретно и по-бытовому (под подушкой дивана, в морозилке за пельменями, приклеен под столешницей, в коробке с ёлочными игрушками, за вентиляционной решёткой). Тайники — по его характеру и навыкам: где он бывает, откуда успеет дотянуться, куда никто не полезет; разнеси по комнатам, не всё в одну. Уже заведённые тайники можно занимать.${inventor ? `
+Она — инженер и гений: кроме стволов и ножей — её безумные технические приблуды. Можно готовые изобретения из лаборатории (список ниже) и мелкие самоделки для дома, которых в лабе нет (шокер в банке с печеньем, дрон-муха в люстре, ЭМИ в тостере, сеть-ловушка в карнизе) — самоделкам homemade:true, kind "gadget" или "nonlethal", в desc — что делает и как срабатывает, в gadget.does — коротко. Самоделок — не больше половины.` : ''}`;
+    const sys = `Ты — квартирмейстер и инструктор ролевой истории God Complex (шпионы, агенты, герои). Собери набор персонажа «${who}» — НЕ список того, что уже мелькало в истории, а то, что такой человек с его стилем боя, навыками, телом, характером и привычками реально взял бы ${S.ask}.${homeRule}
 Сначала досье бойца. Если досье дано — держись его, не переписывай; если нет — составь по материалам: стиль боя (как он дерётся и убивает или как избегает драки), роль, сильные навыки, слабые места и ограничения, характер в снаряжении (как характер решает, что и как он носит: паранойя — второй нож в ботинке и ствол в каждой комнате; сентиментальность — старый ствол, который давно пора сменить; брезгует шумом — глушитель и нож), его личные правила ношения.
 Потом набор. Правила:
 — Каждая вещь вытекает из досье: в why — почему именно ему, одной фразой. Никаких «на всякий случай» и шаблонного «как у всех агентов».
@@ -1619,7 +1681,7 @@ export async function kitGen(who, { scen = 'now', ask = '', fresh = false, alt =
 — Учитывай тело: раны, беременность, бионику, сыворотку, силы — что они дают и что запрещают.
 — Не больше ${max} вещей; техника и костюмы — только если сценарий их правда требует (не больше 2 и 2).
 ${STYLE}
-Ответ — только JSON: {"profile":{"style":"1–2 предложения","role":"2–4 слова","skills":["до 7 коротких"],"weak":["до 4"],"temper":"1–2 предложения","rules":["до 4 коротких"]},"items":[${ITEM_SCHEMA.replace(/\}$/, `,${KIT_EXTRA}}`)}],"vehicles":[{"kind":"car|bike|truck|boat|jet|ship","name":"","model":"","color":"","plate":"","desc":"","stats":{"speed":3,"handling":3,"armor":1,"seats":5,"range":600},"where":"",${KIT_EXTRA}}],"suits":[{"name":"","kind":"hero|tactical|armor|uniform|stealth|space","look":"как выглядит, для картинок, 1–3 предложения","note":"","systems":[],"armor":3,${KIT_EXTRA}}],"why":"одно предложение: логика набора в целом"}.
+Ответ — только JSON: {"profile":{"style":"1–2 предложения","role":"2–4 слова","skills":["до 7 коротких"],"weak":["до 4"],"temper":"1–2 предложения","rules":["до 4 коротких"]},"items":[${ITEM_SCHEMA.replace(/\}$/, `,${KIT_EXTRA}${S.home ? ',"room":"id комнаты","stash":"где именно в комнате","homemade":false' : ''}}`)}],"vehicles":[{"kind":"car|bike|truck|boat|jet|ship","name":"","model":"","color":"","plate":"","desc":"","stats":{"speed":3,"handling":3,"armor":1,"seats":5,"range":600},"where":"",${KIT_EXTRA}}],"suits":[{"name":"","kind":"hero|tactical|armor|uniform|stealth|space","look":"как выглядит, для картинок, 1–3 предложения","note":"","systems":[],"armor":3,${KIT_EXTRA}}],"why":"одно предложение: логика набора в целом"}.
 У каждой вещи slot — куда на теле: ${D.SLOTS.map(s => s.id).join('|')}; "" — не на теле, тогда where: где лежит (дома, в машине, тайник, сейф).`;
     const body = await bodyNow(who);
     const usr = [
@@ -1629,6 +1691,8 @@ ${STYLE}
         body ? `Тело сейчас: ${body}.` : '',
         `Уже есть у него в Ангаре (это его вещи; не повторяй, но опирайся — патроны под его стволы, ножны под его нож): ${ownedLine(who) || 'ничего'}.`,
         lab.length ? `Готовые изобретения из лаборатории Хеди (можно выдать): ${lab.join(', ')}.` : '',
+        home ? `Комнаты их дома (${home.place}): ${home.rooms.map(r => `${r.id} — ${r.name}`).join('; ')}.` : '',
+        home && M().stashes.some(s => s.home === home.id) ? `Уже заведённые тайники в доме: ${M().stashes.filter(s => s.home === home.id).map(s => s.name).slice(0, 30).join('; ')}.` : '',
         alt?.length ? `Предыдущий вариант набора был: ${alt.join(', ')}. Дай ДРУГОЙ вариант по тому же досье — другой подход к сценарию, не повторяя этих вещей.` : '',
         `## Сцена\n${sceneText(S.id)}`,
         `## Материалы на досье\n${await dossierText(who) || 'карточки и лора о нём не нашлось — опирайся на свод истории и канон MCU'}`,
@@ -1637,8 +1701,9 @@ ${STYLE}
     if (!dos) setDossier(who, normDossier(j.profile) || {});
     const res = {
         who, scen: S.id, era: e.id, at: Date.now(), ask: cut(str(ask), 300), why: cut(str(j.why), 300),
-        items: normKitList(j.items, max), vehicles: normKitList(j.vehicles, 2), suits: normKitList(j.suits, 2),
+        items: normKitList(j.items, max, home ? home.rooms : null), vehicles: S.home ? [] : normKitList(j.vehicles, 2), suits: S.home ? [] : normKitList(j.suits, 2),
     };
+    if (home) res.home = home.id;
     M().kits[norm(who)] = res;
     touch();
     return res;
