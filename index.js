@@ -4,6 +4,7 @@
 
 import * as C from './core.js';
 import * as U from './ui.js';
+import * as D from './data.js';
 
 const ID = 'angar';
 let api = null;
@@ -106,6 +107,8 @@ globalThis.Angar = {
     stashesIn: (room) => { try { return C.stashesIn(room); } catch (e) { console.warn('[Ангар] тайники', e); return []; } },
     addStash: (room, name, o = {}) => { const st = C.homeStash(room, name, o); try { U.renderSoon(); } catch { /* */ } return st?.id || ''; },
     openKit: (who, scen = 'home') => U.openKit(who, scen),
+    // 0.5.1 — для Life (страница героя): что у человека при себе сейчас; gun — огнестрел
+    carried: (who) => { try { return C.carried(who).map(it => ({ id: it.id, name: it.name, kind: it.kind, gun: D.isGun(it.kind) })); } catch (e) { console.warn('[Ангар] при себе', e); return []; } },
 };
 
 /** Лаба Арта переезжает сюда, как только чат открыт (иначе обе лабы считали бы работу по постам). */
