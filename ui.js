@@ -159,9 +159,12 @@ export const isOpen = () => !!document.getElementById('ang-dialog')?.open;
 export function open(hall = null, id = null) {
     if (!C.hasChat()) { C.toast('info', 'Сначала открой чат'); return; }
     try { C.seed(); C.migrateArtur(); C.heroImport(); } catch (e) { console.warn('[Ангар] старт чата', e); }
+    let orders = [];
+    try { orders = C.runOrders(); } catch (e) { console.warn('[Ангар] поручения Claude', e); }
     C.loadZ().then(() => { if (isOpen()) render(); });
     C.bank().then(() => { if (isOpen() && ui.hall === 'shop') render(); });
     if (hall === 'spar') { ui.hall = 'arm'; ui.sub.arm = 'spar'; } else if (hall && ['arm', 'gar', 'lab', 'suit', 'shop'].includes(hall)) ui.hall = hall;
+    else if (orders.length) { ui.hall = 'lab'; ui.sub.lab = 'proj'; }
     if (!ui.who || !C.people().some(n => C.same(n, ui.who))) ui.who = C.userName();
     ui.modal = null;
     const dlg = host();
@@ -171,6 +174,12 @@ export function open(hall = null, id = null) {
     el.classList.remove('on');
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
     if (id) setTimeout(() => openSheetFor(hall, id), 60);
+    // 0.5.2: что сделали поручения Claude — тостом уже внутри окна (снаружи его закрыл бы диалог)
+    orders.forEach((o, k) => setTimeout(() => {
+        const n = o.done.length;
+        const what = n ? ` (${n} ${n === 1 ? 'проект' : n < 5 ? 'проекта' : 'проектов'})` : ' — и так всё было готово';
+        C.toast('success', `${C.esc(o.text)}${what}${o.dead.length ? `. На кладбище, не тронуто: ${C.esc(o.dead.join(', '))}` : ''}`, '✦ Ангар · от Claude', { timeOut: 9000 });
+    }, 350 + k * 400));
 }
 /** 0.5: квартирмейстер сразу на сценарии (для Дома: «Тайники дома» для Баки или Хеди). */
 export function openKit(who = '', scen = 'now') {

@@ -509,4 +509,72 @@ ctx.chatMetadata = {}; ctx.chat = []; date = '27.12.2024'; C.bump();
     date = '21.11.2024'; C.bump();
 }
 
+// 26. 0.5.2 — поручения Claude: «Амстердам» — костюмы Хеди и Баки и всё, что им нужно сначала, → «Готово»
+ctx.chatMetadata = {}; ctx.chat = []; date = '28.12.2024'; C.bump();
+{
+    // чат без этих костюмов: поручение ждёт, не помечено
+    C.seed();
+    assert.deepEqual(C.runOrders(new Date('2026-12-15T15:00:00')), [], 'нет костюмов — нечего делать');
+    assert.deepEqual(C.M().orders, [], 'и не помечено — ждёт чата, где они есть');
+    post('Хеди', 'Амстердам.', true); post('Баки', 'Пошли.');
+    const m = C.M();
+    const koshka = m.projects.find(p => p.key === 'koshka');
+    assert.equal(C.projStage(koshka), 4, '«Кошка» и так готова');
+    const mk = (name, needs = [], stage = 0, pct = 0, out = 'mod') => C.addProject({ name, field: 'tech', out, needs: needs.map(q => q.id), stage, pct });
+    const deep = mk('Гель для каркаса', [], 1, 40);   // нужен каркасу — вглубь
+    const lin = mk('Аварийный сброс «Линька краба»', [], 2, 30);
+    const gyps = mk('Гипсовый каркас поверх Hyperline', [deep]);
+    const palm = mk('Контактная площадка «Ладонь на грудь»');
+    const back = mk('Пряжка-периметр «Слепой тыл»', [], 3, 90);
+    const col = mk('Воротник «Не дыши в лицо»');
+    const mir = mk('Подкладка «Зеркальный откат»');
+    const cuff = mk('Манжета-демпфер на плечо Баки');
+    const cast = mk('Корсет «Мгновенный гипс»');
+    const grave = mk('Старый корсет');
+    grave.dead = true; grave.deadWhy = 'тупик';
+    const other = mk('Шарф-поплавок своими руками', [], 1, 20, 'gadget');   // не их — не трогать
+    const hedy = mk('Тактический костюм с повышенной системой брови для Хеди', [koshka, lin, gyps, palm, back, col, mir], 0, 0, 'suit');
+    const bucky = mk('Тактический костюм с повышенной системой брони для Баки', [koshka, cuff, lin, cast, back, grave], 1, 50, 'suit');
+    hedy.bans = bucky.bans = 'Амара запретила, пока беременна';
+    assert.equal(C.blockedBy(hedy).length, 6, 'как на её скрине: ждёт шесть');
+    assert.equal(C.blockedBy(bucky).length, 5, 'у Баки — четыре и старый корсет');
+    // истёк срок — не берётся
+    assert.deepEqual(C.runOrders(new Date('2027-02-01T12:00:00')), [], 'после until — нет');
+    const res = C.runOrders(new Date('2026-12-15T15:00:00'));
+    assert.equal(res.length, 1);
+    assert.equal(res[0].key, 'ams-suits');
+    const want = [hedy, bucky, lin, gyps, deep, palm, back, col, mir, cuff, cast];
+    assert.equal(res[0].done.length, want.length, 'оба костюма, их части и то, что нужно части, — без «Кошки» и кладбища');
+    for (const p of want) {
+        assert.equal(C.projStage(p), 4, `${p.name}: «Готово»`);
+        assert.equal(C.projPct(p), 100);
+        assert.match(p.log[0].t, /^Стадия: Готово — к Амстердаму$/, `${p.name}: запись в журнале`);
+    }
+    assert.equal(C.projStage(koshka), 4);
+    assert.ok(!koshka.log.some(x => /Амстердам/.test(x.t)), '«Кошку» не трогали');
+    assert.deepEqual(res[0].dead, ['Старый корсет'], 'кладбище названо');
+    assert.equal(C.projStage(grave), 0, 'и не тронуто');
+    assert.equal(C.projStage(other), 1, 'чужой проект — как был');
+    assert.equal(C.projPct(other), 20);
+    assert.equal(hedy.name, 'Тактический костюм с повышенной системой брони для Хеди', '«брови» → «брони»');
+    assert.ok(hedy.log.some(x => /^Название: «.*брови для Хеди» → «.*брони для Хеди»$/.test(x.t)), 'переименование — в журнале');
+    assert.equal(bucky.name, 'Тактический костюм с повышенной системой брони для Баки');
+    assert.deepEqual(res[0].renamed, [hedy.name]);
+    assert.equal(C.blockedBy(hedy).length, 0, 'Хеди больше ничего не ждёт');
+    assert.deepEqual(C.blockedBy(bucky).map(p => p.id), [grave.id], 'Баки ждёт только мёртвый корсет');
+    assert.equal(hedy.bans, 'Амара запретила, пока беременна', 'её «Ограничения» — как были');
+    assert.ok(m.log.some(x => x.kind === 'lab' && /к Амстердаму/.test(x.t)), 'строка в журнале Ангара');
+    assert.ok(m.orders.includes('ams-suits'));
+    // раз на чат: повторно — ничего, и после «перезагрузки» тоже
+    assert.deepEqual(C.runOrders(new Date('2026-12-15T15:05:00')), []);
+    ctx.chatMetadata = JSON.parse(JSON.stringify(ctx.chatMetadata)); C.bump();
+    assert.deepEqual(C.runOrders(new Date('2026-12-15T15:06:00')), [], 'после перезагрузки — не повторяет');
+    assert.equal(C.projStage(C.projById(hedy.id)), 4, 'готовое пережило перезагрузку');
+    // дальше всё как руками: работа в лабе по посту готовое не двигает, свайп поста до базы — тоже
+    const i = post('Хеди', 'Подогнала манжету.', true);
+    chron(i, { lab: [{ id: cuff.id, note: 'подогнала' }] });
+    assert.equal(C.projStage(C.projById(cuff.id)), 4);
+    date = '21.11.2024'; C.bump();
+}
+
 console.log('ангар · логика: все проверки прошли');

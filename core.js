@@ -13,7 +13,7 @@ export function setApi(a) { A = a; }
 
 const ctx = () => SillyTavern.getContext();
 export const MODULE = 'angar';
-export const VERSION = '0.5.1';
+export const VERSION = '0.5.2';
 
 // ───────────── мелочи ─────────────
 
@@ -82,7 +82,7 @@ function blank() {
         items: [], vehicles: [], suits: [], projects: [], materials: [], stashes: [],
         posts: {}, shots: [], rolls: {}, shop: {}, table: { who: [], pick: [], note: '' },
         range: [], insights: [], log: [], hide: [],
-        dossier: {}, kits: {}, spar: [], train: {},
+        dossier: {}, kits: {}, spar: [], train: {}, orders: [],
     };
 }
 export function M() {
@@ -727,6 +727,49 @@ export function setStage(p, stage) { setPdyn(p.id, { stage, pct: stage >= D.STAG
 /** Что мешает начать: незаконченные «нужно сначала». */
 export function blockedBy(p) { return p.needs.map(projById).filter(q => q && projStage(q) < D.STAGES.length - 1); }
 export function unlocks(p) { return M().projects.filter(q => q.needs.includes(p.id)); }
+
+/** 0.5.2 — поручения Claude (D.ORDERS): раз на чат, при открытии Ангара. 'max' — корни и всё, что им «нужно сначала»
+ *  (вглубь), → «Готово», как тапом по стадии (база с последнего поста, запись в журнал проекта); что на кладбище — не
+ *  трогает и называет. Нет корней в этом чате — ждёт другого чата. Выполненное — ключом в M().orders. */
+export function runOrders(now = new Date()) {
+    const m = M();
+    if (!Array.isArray(m.orders)) m.orders = [];
+    const top = D.STAGES.length - 1;
+    const res = [];
+    for (const o of D.ORDERS || []) {
+        if (m.orders.includes(o.key)) continue;
+        if (o.until && now > new Date(`${o.until}T23:59:59`)) continue;
+        const roots = m.projects.filter(p => arr(o.roots).some(re => re.test(norm(p.name))));
+        if (!roots.length) continue;
+        const all = new Map();
+        const walk = (p) => { if (!p || all.has(p.id)) return; all.set(p.id, p); for (const id of arr(p.needs)) walk(projById(id)); };
+        roots.forEach(walk);
+        const done = [], dead = [], renamed = [];
+        for (const p of roots) {
+            for (const [re, to] of arr(o.rename)) {
+                if (!re.test(p.name)) continue;
+                const was = p.name;
+                p.name = p.name.replace(re, to);
+                projLog(p, `Название: «${was}» → «${p.name}»`, 'sys');
+                renamed.push(p.name);
+            }
+        }
+        if (o.what === 'max') {
+            for (const p of all.values()) {
+                if (p.dead) { dead.push(p.name); continue; }
+                if (projStage(p) >= top) continue;
+                setPdyn(p.id, { stage: top, pct: 100 });
+                projLog(p, `Стадия: ${D.STAGES[top]} — ${o.why}`, 'stage');
+                done.push(p.name);
+            }
+        }
+        if (done.length) logFeed(`Лаба → «${D.STAGES[top]}» ${o.why}: ${done.join(', ')}`, 'lab');
+        m.orders.push(o.key);
+        res.push({ key: o.key, text: o.text || o.key, done, dead, renamed });
+    }
+    if (res.length) touch();
+    return res;
+}
 
 /** Поправки к кубику опыта (как у Арта; потолок ±6). */
 export const MOD_CAP = 6;
