@@ -69,6 +69,8 @@ export const SLOTS = [
     { id: 'pocket', label: 'в кармане', short: 'карман', x: 31, y: 57, draw: 2 },
     { id: 'body', label: 'на теле (надето)', short: 'надето', x: 50, y: 44, draw: 0, worn: true },
     { id: 'bag', label: 'в сумке или рюкзаке', short: 'сумка', x: 88, y: 72, draw: 4 },
+    // 0.6: сама сумка на человеке (рюкзак — «за спиной», клатч — «в левой руке», поясная — «на поясе слева»)
+    { id: 'strap', label: 'сумка на плече', short: 'на плече', x: 84, y: 34, draw: 2 },
 ];
 export const slotById = (id) => SLOTS.find(s => s.id === id) || null;
 export const DRAW_WORD = ['уже в руке', 'за секунду', 'за пару секунд', 'долго: нагнуться к лодыжке', 'долго: рыться в сумке'];
@@ -258,6 +260,37 @@ export const KIT_SCEN = [
     { id: 'home', ico: 'home', name: 'Тайники дома', carry: false, home: true, ask: 'на их дом этой эпохи: что у него припрятано по комнатам — под рукой, если придут (паранойя бойца: ствол в каждой комнате, нож под столешницей), и ничего на теле' },
 ];
 export const kitScen = (id) => KIT_SCEN.find(s => s.id === id) || KIT_SCEN[0];
+
+// ───────────── 0.6: сумки ─────────────
+// Её 15.12: «сумка/рюкзак с иллюстрацией в зависимости от сцены, сам собираешь… рюкзак на миссию — туда все стволы;
+// подсказка, что забыли… у Хеди сумка/рюкзак/клатч, у Баки сумка/рюкзак, выбираешь, когда выходишь из дома;
+// сумки в Гардеробе — скины». Сумка — вещь Оружейной (вид «Снаряжение») с полем bag; что в ней — у вещи dyn.in.
+// cap — место в сумке, SIZE — сколько места берёт вещь по виду (пистолет — 2, автомат — 10: в клатч не лезет).
+export const BAG_TYPES = [
+    { id: 'bag', name: 'Сумка', cap: 8, slot: 'strap', word: 'в сумке', on: 'на плече' },
+    { id: 'backpack', name: 'Рюкзак', cap: 20, slot: 'back', word: 'в рюкзаке', on: 'за спиной' },
+    { id: 'clutch', name: 'Клатч', cap: 3, slot: 'hand_l', word: 'в клатче', on: 'в руке' },
+    { id: 'duffel', name: 'Баул', cap: 32, slot: 'hand_r', word: 'в бауле', on: 'в руке' },
+    { id: 'belt', name: 'Поясная сумка', cap: 4, slot: 'hip_l', word: 'в поясной сумке', on: 'на поясе' },
+];
+export const bagType = (id) => BAG_TYPES.find(b => b.id === id) || BAG_TYPES[0];
+export const SIZE = { pistol: 2, revolver: 2, smg: 5, rifle: 10, sniper: 12, shotgun: 10, heavy: 16, knife: 1, melee: 3, throw: 1, explosive: 2,
+    nonlethal: 1, gadget: 1, armor: 6, legend: 0.5, disguise: 3, ammo: 1, gear: 2, other: 1 };
+// У кого какие сумки с самого начала (раз на чат; удалённая не возвращается). В сороковых — вещмешок и планшетка.
+export const BAG_SEED = {
+    hedy: [['bag', 'Сумка'], ['backpack', 'Рюкзак'], ['clutch', 'Клатч']],
+    bucky: [['bag', 'Сумка'], ['backpack', 'Рюкзак']],
+    hedy40: [['bag', 'Полевая сумка'], ['backpack', 'Вещмешок']],
+    bucky40: [['backpack', 'Вещмешок'], ['bag', 'Планшетка']],
+};
+// Куда собираемся: какая сумка подходит (по порядку) и как это звучит для картинки раскладки.
+export const BAG_SCEN = [
+    { id: 'daily', name: 'Повседневно', ico: 'sun', bag: ['bag', 'backpack', 'clutch', 'belt'], en: 'an ordinary city day' },
+    { id: 'mission', name: 'Миссия', ico: 'target', bag: ['backpack', 'duffel', 'bag', 'belt'], en: 'a covert field mission' },
+    { id: 'evening', name: 'Вечер', ico: 'gem', bag: ['clutch', 'bag', 'belt'], en: 'an elegant evening out' },
+    { id: 'cover', name: 'Под прикрытием', ico: 'mask', bag: ['bag', 'clutch', 'backpack'], en: 'undercover work under a false identity' },
+];
+export const bagScen = (id) => BAG_SCEN.find(s => s.id === id) || BAG_SCEN[0];
 
 // ───────────── стартовые изобретения Хеди (из её лора) ─────────────
 // ty — год в её собственной жизни (путешествие во времени: в 1940-е она попала из 2020-го); y — календарный год.

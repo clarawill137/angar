@@ -13,7 +13,7 @@ export function setApi(a) { A = a; }
 
 const ctx = () => SillyTavern.getContext();
 export const MODULE = 'angar';
-export const VERSION = '0.5.2';
+export const VERSION = '0.6.0';
 
 // ───────────── мелочи ─────────────
 
@@ -43,6 +43,9 @@ export function toast(kind, msg, title = '✦ Ангар', opts = {}) {
         const el = document.createElement('div');
         el.className = `ang-toast ${kind}`;
         el.innerHTML = String(msg);
+        // 0.6: два тоста подряд (выпуск + Гардероб) не ложатся друг на друга — новый ниже прежних
+        const below = [...app.querySelectorAll('.ang-toast')].reduce((y, t) => Math.max(y, t.offsetTop + t.offsetHeight), 0);
+        if (below) el.style.top = `${below + 8}px`;
         app.append(el);
         requestAnimationFrame(() => el.classList.add('on'));
         setTimeout(() => { el.classList.remove('on'); setTimeout(() => el.remove(), 300); }, opts.timeOut || 3400);
@@ -220,7 +223,7 @@ export function eventsAt(i) {
 
 // ───────────── вещи: базовые значения ─────────────
 
-const GUN_DYN = (it) => ({ inMag: num(it.cap, 0), mags: [], cond: 100, charges: num(it.gadget?.max, 0), qty: num(it.qty, 1), slot: it.slot || '', holder: canon(it.owner || ''), where: it.where || '', state: 'ok', hands: false });
+const GUN_DYN = (it) => ({ inMag: num(it.cap, 0), mags: [], cond: 100, charges: num(it.gadget?.max, 0), qty: num(it.qty, 1), slot: it.slot || '', holder: canon(it.owner || ''), where: it.where || '', state: 'ok', hands: false, in: '' });
 const VEH_DYN = () => ({ fuel: 100, dmg: {}, burn: 0, state: 'ok', where: '', driver: '' });
 const SUIT_DYN = (s) => ({ st: 'intact', dmg: {}, where: s.where || '', worn: false });
 const PROJ_DYN = () => ({ stage: 0, pct: 0 });
@@ -296,11 +299,11 @@ function applyEv(ev, i, W) {
             s.dry = false; s.last = i;
             return;
         }
-        case 'draw': { const s = at(items, ev.id); if (s) { s.hands = true; if (s.state === 'dropped') s.state = 'ok'; s.last = i; } return; }
+        case 'draw': { const s = at(items, ev.id); if (s) { s.hands = true; s.in = ''; if (s.state === 'dropped') s.state = 'ok'; s.last = i; } return; }
         case 'holster': { const s = at(items, ev.id); if (s) { s.hands = false; s.last = i; } return; }
-        case 'give': { const s = at(items, ev.id); if (s && ev.to) { s.holder = canon(ev.to); s.where = ''; s.hands = false; s.state = 'ok'; s.last = i; } return; }
-        case 'take': { const s = at(items, ev.id); if (s) { s.holder = canon(ev.who || s.holder); s.where = ''; s.state = 'ok'; s.last = i; } return; }
-        case 'drop': { const s = at(items, ev.id); if (s) { s.holder = ''; s.where = str(ev.where) || 'осталось на месте'; s.state = 'dropped'; s.hands = false; s.last = i; } return; }
+        case 'give': { const s = at(items, ev.id); if (s && ev.to) { s.holder = canon(ev.to); s.where = ''; s.hands = false; s.state = 'ok'; s.in = ''; s.last = i; } return; }
+        case 'take': { const s = at(items, ev.id); if (s) { s.holder = canon(ev.who || s.holder); s.where = ''; s.state = 'ok'; s.in = ''; s.last = i; } return; }
+        case 'drop': { const s = at(items, ev.id); if (s) { s.holder = ''; s.where = str(ev.where) || 'осталось на месте'; s.state = 'dropped'; s.hands = false; s.in = ''; s.last = i; } return; }
         case 'dirty': { const s = at(items, ev.id); if (s) { s.cond = Math.max(0, s.cond - 30); s.last = i; } return; }
         case 'clean': { const s = at(items, ev.id); if (s) { s.cond = 100; if (s.state === 'jammed') s.state = 'ok'; s.last = i; } return; }
         case 'jam': { const s = at(items, ev.id); if (s) { s.state = 'jammed'; s.last = i; } return; }
@@ -368,6 +371,15 @@ export function world() {
         const evs = eventsAt(i);
         if (!evs) continue;
         for (const ev of evs) { try { applyEv(ev, i, W); } catch (e) { console.warn('[Ангар] запись поста', i, e); } }
+    }
+    // 0.6: что лежит в сумке — у того же человека и там же, где сумка (дома — дома, вышла с ним — при себе)
+    for (const [, x] of items) {
+        if (!x.in || x.hands) continue;
+        const b = items.get(x.in);
+        if (!b) { x.in = ''; continue; }
+        x.holder = b.holder || x.holder;
+        x.where = b.where;
+        x.slot = 'bag';
     }
     memo = { chat: c, sig: s, at: Date.now(), ...W };
     return memo;
@@ -496,6 +508,248 @@ export function delItem(id) {
     for (const v of m.vehicles) v.stash = arr(v.stash).filter(x => x !== id);
     touch();
 }
+// ───────────── 0.6: сумки ─────────────
+// Сумка — вещь (вид «Снаряжение») с полем bag: { type, cap, skin, scen, lay, layScen, ai }. Что в ней — у вещи dyn.in
+// (id сумки) и слот 'bag'; у кого и где — как у сумки (проход в world): сумка дома — всё в ней дома, вышла с человеком —
+// всё в ней при себе. Взял в руки, отдал, забрали, выронил — вынуто (applyEv). Скин — вещь шкафа Гардероба (bag.skin).
+export const isBag = (it) => !!it && !!it.bag && typeof it.bag === 'object';
+export const bagById = (id) => { const it = itemById(id); return isBag(it) ? it : null; };
+export function bagsOf(who) { return M().items.filter(it => isBag(it) && (same(it.owner, who) || same(dyn(it.id)?.holder, who))); }
+export const sizeOf = (it) => (isBag(it) ? 3 : num(D.SIZE[it?.kind], 1));
+export function bagItems(bag) {
+    if (!bag) return [];
+    const W = world();
+    return M().items.filter(it => it.id !== bag.id && W.items.get(it.id)?.in === bag.id && W.items.get(it.id)?.state !== 'broken');
+}
+export const bagCap = (bag) => Math.max(1, Math.round(num(bag?.bag?.cap, D.bagType(bag?.bag?.type).cap)));
+export const bagUsed = (bag) => Math.round(bagItems(bag).reduce((a, it) => a + sizeOf(it), 0) * 2) / 2;
+/** Сумка с человеком (не дома, не в тайнике). */
+export const bagWith = (bag) => { const s = bag ? dyn(bag.id) : null; return !!s && !s.where && !!s.holder && !['lost', 'broken'].includes(s.state); };
+export function addBag(x = {}) {
+    const t = D.bagType(str(x.type));
+    const it = normItem({ kind: 'gear', name: str(x.name) || t.name, owner: x.owner || userName(), where: x.where ?? 'дома', desc: str(x.desc) }, { src: x.src || 'me' });
+    it.bag = { type: t.id, cap: Math.max(1, Math.round(num(x.cap, t.cap))), skin: '', scen: D.bagScen(str(x.scen)).id, lay: '', layScen: '' };
+    if (x.seed) it.bag.seed = true;
+    M().items.unshift(it);
+    touch();
+    return it;
+}
+/** Её 15.12: у Хеди сумка, рюкзак и клатч, у Баки сумка и рюкзак — раз на чат (удалённая не вернётся). */
+export function seedBags() {
+    const m = M();
+    if (m.bagSeed) return 0;
+    const old = era().id === 'ssr';
+    const hedy = userName();
+    const bucky = cast().find(n => /баки|bucky|барнс|barnes/i.test(n)) || '';
+    let n = 0;
+    const put = (who, list) => { if (!who || bagsOf(who).length) return; for (const [type, name] of list) { addBag({ type, name, owner: who, seed: true }); n++; } };
+    if (isHedy(hedy)) put(hedy, old ? D.BAG_SEED.hedy40 : D.BAG_SEED.hedy);
+    put(bucky, old ? D.BAG_SEED.bucky40 : D.BAG_SEED.bucky);
+    m.bagSeed = 1;
+    touch();
+    return n;
+}
+/** Положить в сумку, если влезет. → { ok, need, free } */
+export function packIn(itemId, bagId) {
+    const it = itemById(itemId), bag = bagById(bagId);
+    if (!it || !bag || isBag(it)) return { ok: false, need: 0, free: 0 };
+    const cur = dyn(it.id);
+    const need = sizeOf(it);
+    const free = bagCap(bag) - bagUsed(bag) + (cur?.in === bag.id ? need : 0);
+    if (need > free + 1e-9) return { ok: false, need, free };
+    const b = dyn(bag.id);
+    setDyn(it.id, { in: bag.id, slot: 'bag', hands: false, holder: b?.holder || canon(bag.owner) || cur?.holder || '', where: b?.where || '' });
+    return { ok: true, need, free: free - need };
+}
+/** Вынуть: остаётся там, где была сумка (дома — дома, при себе — при себе). */
+export function unpack(itemId) {
+    const s = dyn(itemId);
+    if (!s?.in) return false;
+    setDyn(itemId, { in: '', slot: '' });
+    return true;
+}
+function wdWear(who, skin, on) {
+    try { if (skin && who && globalThis.Wardrobe?.wearItem) globalThis.Wardrobe.wearItem(who, skin, on); } catch (e) { console.warn('[Ангар] Гардероб: сумка', e); }
+}
+/** «Выхожу» — сумка на человеке, всё в ней — при себе; в Гардеробе надевается её скин; сборы — в следующий пост. */
+export function bagTake(bagId, who = '') {
+    const bag = bagById(bagId);
+    if (!bag) return null;
+    const owner = canon(who) || canon(bag.owner) || userName();
+    const t = D.bagType(bag.bag.type);
+    setDyn(bag.id, { holder: owner, where: '', slot: t.slot, hands: false, in: '' });
+    wdWear(owner, bag.bag.skin, true);
+    const list = bagItems(bag);
+    arm('pack', `[Сборы (Ангар): ${short(owner)} берёт с собой «${bag.name}»${bag.model ? ` (${bag.model})` : ''} — ${list.length ? `внутри: ${list.map(it => it.name).join(', ')}` : 'пустую'}. Что в сумке — не под рукой: достать — это время. Если к месту — покажи коротко.]`, { key: `bag:${bag.id}` });
+    logFeed(`${short(owner)}: «${bag.name}» с собой${list.length ? ` (${list.length})` : ''}`, 'arm');
+    touch();
+    return bag;
+}
+export function bagHome(bagId, where = 'дома') {
+    const bag = bagById(bagId);
+    if (!bag) return null;
+    const s = dyn(bag.id);
+    setDyn(bag.id, { where: str(where) || 'дома', slot: '', hands: false });
+    wdWear(s?.holder || bag.owner, bag.bag.skin, false);
+    return bag;
+}
+/** Скин из Гардероба: картинка и как выглядит; '' — снять скин. */
+export function setSkin(bagId, wdId) {
+    const bag = bagById(bagId);
+    if (!bag) return null;
+    const w = wdId && globalThis.Wardrobe?.item ? globalThis.Wardrobe.item(wdId) : null;
+    bag.bag.skin = w ? w.id : '';
+    bag.model = w ? cut(w.name, 80) : '';
+    if (w?.img) bag.img = w.img;
+    touch();
+    return w;
+}
+/** Что забыли — сразу, по правилам: стволы без патронов, тело Хеди, сцена. [{ t, why, add }] — add: вещь, которую можно положить. */
+export function forgotRules(bag, scenId = bag?.bag?.scen) {
+    if (!bag) return [];
+    const W = world();
+    const who = canon(W.items.get(bag.id)?.holder || bag.owner) || userName();
+    const scen = D.bagScen(scenId).id;
+    const inBag = bagItems(bag);
+    const onMe = carried(who).filter(it => it.id !== bag.id && !inBag.includes(it));
+    const have = [...inBag, ...onMe];
+    const mine = M().items.filter(it => !isBag(it) && (same(it.owner, who) || same(W.items.get(it.id)?.holder, who)) && !['lost', 'broken'].includes(W.items.get(it.id)?.state));
+    const txt = (it) => norm(`${it.name} ${it.model} ${it.desc} ${it.gadget?.does || ''}`);
+    const has = (re) => have.some(it => re.test(txt(it)));
+    const spare = (pred) => mine.find(it => pred(it) && !have.includes(it))?.id || '';
+    const out = [];
+    for (const g of have.filter(it => D.isGun(it.kind) && it.cap)) {
+        const st = W.items.get(g.id);
+        const box = mine.find(it => it.kind === 'ammo' && norm(it.caliber) && norm(it.caliber) === norm(g.caliber));
+        if (st && !st.mags.length && !(box && have.includes(box))) out.push({ t: `Патроны к «${g.name}»`, why: `${st.inMag}/${g.cap} в магазине, запасных нет`, add: box && !have.includes(box) ? box.id : '' });
+    }
+    if (isHedy(who) && pregnant() && !has(/сахар|глюкоз|перекус|батончик|орех|сок/)) out.push({ t: 'Перекус или глюкоза', why: 'беременна — сахар может упасть', add: spare(it => /сахар|глюкоз|перекус|батончик/.test(txt(it))) });
+    if ((scen === 'mission' || scen === 'cover') && !has(/аптеч|жгут|бинт|гемостат|медпак/)) out.push({ t: 'Аптечка или жгут', why: scen === 'mission' ? 'на задание без аптечки не ходят' : 'маленькая — не выдаст легенду', add: spare(it => /аптеч|жгут|бинт|гемостат|медпак/.test(txt(it))) });
+    if (scen === 'cover' && !have.some(it => it.kind === 'legend')) out.push({ t: 'Документы легенды', why: 'без паспорта — провал на первой проверке', add: spare(it => it.kind === 'legend') });
+    if (scen === 'mission' && !has(/рация|горошин|наушник|коммуникат|передатчик|связ/)) out.push({ t: 'Связь', why: 'рация или горошина в ухо', add: spare(it => /рация|горошин|наушник|коммуникат|передатчик/.test(txt(it))) });
+    if (scen === 'mission' && !have.some(it => D.isGun(it.kind) || ['knife', 'melee', 'nonlethal'].includes(it.kind))) out.push({ t: 'Оружие', why: 'на задание — ни ствола, ни ножа', add: spare(it => D.isGun(it.kind)) });
+    const h = clock().hour;
+    if (scen === 'mission' && h != null && (h >= 20 || h < 6) && !has(/фонар|тепловиз|мгла|ночн/)) out.push({ t: 'Фонарь', why: 'ночь', add: spare(it => /фонар|тепловиз|мгла/.test(txt(it))) });
+    return out.slice(0, 6);
+}
+/** Что забыли — умной моделью: по сцене, телу, делу и тому, что уже взял. Ответ — в bag.bag.ai. */
+export async function forgotAsk(bag, scenId = bag?.bag?.scen) {
+    const W = world();
+    const who = canon(W.items.get(bag.id)?.holder || bag.owner) || userName();
+    const scen = D.bagScen(scenId);
+    const inBag = bagItems(bag);
+    const onMe = carried(who).filter(it => it.id !== bag.id && !inBag.includes(it));
+    const rest = M().items.filter(it => !isBag(it) && !inBag.includes(it) && !onMe.includes(it) && (same(it.owner, who) || same(W.items.get(it.id)?.holder, who)) && !['lost', 'broken'].includes(W.items.get(it.id)?.state)).slice(0, 40);
+    const line = (it) => `${it.name}${it.caliber ? ` (${it.caliber})` : ''}${ammoLine(it) ? ` ${ammoLine(it)}` : ''}`;
+    const body = await bodyNow(who).catch(() => '');
+    const sys = `Ты — напарник-квартирмейстер в ролевой истории. ${STYLE} Человек собирает сумку перед выходом. Назови, что он забыл (0–5 пунктов): по сцене, по делу, по телу и по тому, что уже взял. Не повторяй то, что уже в сумке или при нём. Если забытое есть у него — дай его id из списка «Ещё есть». Ответ — только JSON: {"forgot":[{"t":"что, 2–5 слов","why":"почему, коротко","id":"id или пусто"}]}`;
+    const usr = `${ERA_LINE()}\nКто: ${short(who)}. Куда: ${scen.name}. Сумка: «${bag.name}»${bag.model ? ` (${bag.model})` : ''}, место ${bagUsed(bag)}/${bagCap(bag)}.\nВ сумке: ${inBag.map(line).join('; ') || 'пусто'}\nПри себе: ${onMe.map(line).join('; ') || 'ничего'}\nЕщё есть (id — что): ${rest.map(it => `${it.id} — ${line(it)}`).join('; ') || 'ничего'}${body ? `\nТело: ${body}` : ''}`;
+    const j = await askJson(sys, usr, 900, 'что забыли', (x) => x && Array.isArray(x.forgot));
+    const ids = new Set(rest.map(it => it.id));
+    const list = arr(j?.forgot).map(x => ({ t: cut(str(x?.t), 60), why: cut(str(x?.why), 160), add: ids.has(str(x?.id)) ? str(x.id) : '' })).filter(x => x.t).slice(0, 5);
+    bag.bag.ai = { scen: scen.id, at: lastIndex(), list };
+    touch();
+    return list;
+}
+/** Раскладка по сцене: сумка открыта, всё, что в ней, разложено рядом (рисует Гардероб через Life). */
+export async function drawLay(bag, scenId = bag?.bag?.scen) {
+    if (!A?.drawPicture) throw new Error('Рисую через Life → Гардероб, а их нет. Можно загрузить свою картинку.');
+    const scen = D.bagScen(scenId);
+    const t = D.bagType(bag.bag.type);
+    const old = era().id === 'ssr';
+    const list = bagItems(bag).map(it => it.model || it.name).slice(0, 14);
+    const prompt = `${old ? '1940s ' : ''}Knolling flat lay photo, top-down: ${bag.model || bag.name} (${t.id}) lying open on ${scen.id === 'mission' ? 'a dark workbench' : scen.id === 'evening' ? 'a vanity table' : 'a wooden table'}, its contents neatly arranged around it${list.length ? `: ${list.join(', ')}` : ''}. Packed for ${scen.en}${old ? ' in 1943' : ''}. Soft directional light, realistic materials, no people, no text.`;
+    const url = await A.drawPicture(prompt, { aspect: '4:3', max: 1400, prefix: 'angar_bag' });
+    bag.bag.lay = url;
+    bag.bag.layScen = scen.id;
+    touch();
+    return url;
+}
+
+// ───────────── 0.6: костюм ↔ Гардероб (образ «Миссия») ─────────────
+// Её выбор 15.12: костюм из Ангара — образ «Миссия» на владельце в Гардеробе (в полный рост; «Надеть» там = надет тут).
+// Вид, броню и системы ведёт Ангар; что она меняет в образе — живёт в Гардеробе (в Ангар не тянем). s.wd = { set, worn }.
+export const wdKey = (s) => `angar:${s.id}`;
+export function suitLook(s) { try { return s?.wd && globalThis.Wardrobe?.missionOf ? globalThis.Wardrobe.missionOf(wdKey(s)) : null; } catch { return null; } }
+/** Надет ли. С образом в Гардеробе: «Надеть/Снять» там подхватывается сюда — кто поменял последним, тот и прав. */
+export function suitWorn(s) {
+    const d = s ? sdyn(s.id) : null;
+    if (!d) return false;
+    const look = suitLook(s);
+    if (look && typeof look.worn === 'boolean' && look.worn !== !!s.wd.worn) {
+        s.wd.worn = look.worn;
+        if (look.worn !== !!d.worn) { setSdyn(s.id, { worn: look.worn, where: look.worn ? 'на нём' : d.where === 'на нём' ? '' : d.where }); return look.worn; }
+        save();
+    }
+    return !!d.worn;
+}
+/** Надеть/снять здесь — и в Гардеробе. */
+export function setWorn(s, on) {
+    const d = sdyn(s.id);
+    if (!d) return;
+    setSdyn(s.id, { worn: !!on, where: on ? 'на нём' : d.where === 'на нём' ? '' : d.where });
+    if (s.wd) {
+        try { globalThis.Wardrobe?.wearMission?.(wdKey(s), !!on); } catch (e) { console.warn('[Ангар] Гардероб: надеть', e); }
+        s.wd.worn = !!on;
+        save();
+    }
+}
+async function suitBrief(s) {
+    const sys = 'You write short visual briefs for an illustrator. English, 35–70 words, one paragraph: the whole outfit as worn — silhouette, materials, colours, armour plates and seams, fastenings, boots, gloves, any visible tech; era-accurate. No faces, no names, no logos, no weapons in hands. Answer JSON only: {"prompt":"..."}';
+    const usr = `${ERA_LINE()}\nКостюм: ${s.name} (${D.SKINDS.find(k => k[0] === s.kind)?.[1] || s.kind}, броня ${s.armor}/5), чей: ${short(s.who)}.${s.look ? `\nКак выглядит: ${s.look}` : ''}${s.note ? `\nО нём: ${s.note}` : ''}${s.systems.length ? `\nСистемы: ${s.systems.map(y => y.name).join(', ')}` : ''}${s.upgrades.length ? `\nАпгрейды: ${s.upgrades.map(u => u.name).join(', ')}` : ''}`;
+    const j = await askJson(sys, usr, 600, 'образ костюма', (x) => x && str(x.prompt));
+    return cut(str(j?.prompt), 700);
+}
+/** Костюм → образ «Миссия» в Гардеробе (Гардероб 1.9+). Промт — по-английски от умной модели, нет её — по-русски. */
+export async function toWardrobe(s, { draw = true } = {}) {
+    const W = globalThis.Wardrobe;
+    if (!s || !W?.upsertMission) return null;
+    let prompt = '';
+    try { prompt = await suitBrief(s); } catch (e) { console.warn('[Ангар] образ костюма: промт', e); }
+    const desc = cut([s.look, s.note].filter(Boolean).join(' '), 400);
+    const r = W.upsertMission({ key: wdKey(s), owner: canon(s.who) || userName(), name: s.name, prompt: prompt || desc, desc, draw });
+    if (!r) return null;
+    s.wd = { set: r.setId, worn: !!W.missionOf?.(wdKey(s))?.worn };
+    touch();
+    return r;
+}
+
+// ───────────── 0.6: для Life → Вещи и Гараж ─────────────
+/** Всё Ангара у человека: вещи (и сумки, и что в них), костюмы, техника. on — при себе сейчас (костюм — надет). */
+export function inventory(who) {
+    const out = { items: [], vehicles: [] };
+    if (!who || !hasChat()) return out;
+    const W = world();
+    for (const it of M().items) {
+        const st = W.items.get(it.id);
+        if (!st || st.state === 'lost' || !(same(it.owner, who) || same(st.holder, who))) continue;
+        if (it.kind === 'ammo' && !num(st.qty)) continue;
+        const on = same(st.holder, who) && !st.where && st.state !== 'broken';
+        const bag = st.in ? itemById(st.in) : null;
+        const bt = isBag(it) ? D.bagType(it.bag.type) : null;
+        const place = bag ? `${D.bagType(bag.bag?.type).word} «${bag.name}»` : st.hands ? 'в руках' : bt && on ? bt.on : D.slotById(st.slot)?.short || '';
+        out.items.push({ id: it.id, kind: isBag(it) ? 'bag' : 'item', name: it.name, img: it.img || '', ico: D.kindOf(it.kind)[2], gun: D.isGun(it.kind),
+            sub: [it.model && it.model !== it.name ? it.model : D.kindName(it.kind), ammoLine(it, st)].filter(Boolean).join(' · '),
+            on, where: on ? place || 'при себе' : st.where || 'дома', inBag: bag ? bag.name : '', state: st.state,
+            bag: isBag(it) ? { type: it.bag.type, used: bagUsed(it), cap: bagCap(it), n: bagItems(it).length } : null });
+    }
+    for (const s of M().suits) {
+        if (!same(s.who, who)) continue;
+        const d = sdyn(s.id);
+        if (!d || d.st === 'lost') continue;
+        const worn = suitWorn(s);
+        out.items.push({ id: s.id, kind: 'suit', name: s.name, img: s.img || suitLook(s)?.img || '', ico: 'shield', gun: false,
+            sub: [D.SKINDS.find(k => k[0] === s.kind)?.[1], `броня ${s.armor}/5`].filter(Boolean).join(' · '), on: worn, where: worn ? 'надет' : d.where || 'дома', inBag: '', state: d.st });
+    }
+    for (const v of M().vehicles) {
+        const d = vdyn(v.id);
+        if (!d || !(same(v.owner, who) || same(d.driver, who))) continue;
+        out.vehicles.push({ id: v.id, name: v.name, img: v.img || '', ico: D.vkindOf(v.kind)[2], sub: [v.model, D.vkindOf(v.kind)[1]].filter(Boolean).join(' · '),
+            where: d.where || '', line: `${D.FUEL[v.fuelType] || 'бак'} ${d.fuel}%`, state: d.state, driver: d.driver || '' });
+    }
+    return out;
+}
+
 /** Что у человека с собой (держит, на нём, в его сумке) — не в тайниках. */
 export function carried(who) {
     const W = world();
@@ -822,9 +1076,33 @@ export function applyExp(r, scene) {
     touch();
 }
 /** Готово → выпустить: вещь в Оружейную, мод на технику или костюм, новую технику. */
-export function release(p, target = '') {
+/** 0.6: «Выпустить» — кому: тот, кто в названии («… для Баки» → Баки), иначе персона. */
+const CAST_RE = [[/^(баки|бак|bucky|барнс|barnes|джеймс|james)$/, /баки|bucky|barnes|барнс/i], [/^(хеди|hedy|тео|барлоу|barlow)$/, /хеди|hedy|тео\b|теодор|barlow|барлоу/i],
+    [/^(тони|tony|старк|stark)$/, /тони|tony|stark|старк/i], [/^(наташ\S*|natasha|нат|романофф)$/, /наташ|natasha|romanoff|романофф/i], [/^(стив\S*|steve|роджерс\S*)$/, /стив|steve|rogers|роджерс/i]];
+export function ownerFromName(name) {
+    const m = norm(name).match(/(?:^|\s)для\s+([^\s,.;:!?()]+)/);
+    if (!m) return '';
+    const w = m[1];
+    const list = people();
+    const byRe = CAST_RE.find(([k]) => k.test(w));
+    return list.find(n => same(n, w)) || list.find(n => norm(short(n)) === w) || (byRe ? list.find(n => byRe[1].test(n)) : '')
+        || list.find(n => w.length >= 4 && norm(n).split(/\s+/).some(x => x.startsWith(w.slice(0, -1)))) || '';
+}
+/** Вид костюма по названию: «Тактический…» — тактический, а не геройский. */
+export function suitKindOf(name) {
+    const t = norm(name);
+    if (/тактич/.test(t)) return 'tactical';
+    if (/шпион|стелс|невидим/.test(t)) return 'stealth';
+    if (/скафандр|космич/.test(t)) return 'space';
+    if (/форма|мундир/.test(t)) return 'uniform';
+    if (/доспех|экзо|латы/.test(t)) return 'armor';
+    return 'hero';
+}
+/** «…с повышенной системой брони» — броня 4 из 5. */
+export const armorFromName = (name, def) => (/(повышенн|усиленн|тяжел)\S*\s+(\S+\s+)?брон/.test(norm(name)) ? 4 : def);
+export function release(p, target = '', o = {}) {
     const out = p.out;
-    const owner = userName();
+    const owner = canon(o.who) || ownerFromName(p.name) || userName();
     let made = null;
     if (['gadget', 'weapon', 'ammo', 'armor', 'med', 'other', 'soft'].includes(out)) {
         const kind = out === 'weapon' ? 'pistol' : out === 'ammo' ? 'ammo' : out === 'armor' ? 'armor' : 'gadget';
@@ -834,7 +1112,10 @@ export function release(p, target = '') {
         if (v) { v.mods.push({ name: p.name, from: 'лаба' }); made = v; }
         else if (s) { s.upgrades.push({ name: p.name, from: 'лаба' }); made = s; }
         else if (it) { it.mods.push(p.name); made = it; }
-    } else if (out === 'suit') made = addSuit({ who: owner, name: p.name, look: p.spec, note: p.note }, { src: 'lab' });
+    } else if (out === 'suit') {
+        const kind = D.SKINDS.some(k => k[0] === o.kind) ? o.kind : suitKindOf(p.name);
+        made = addSuit({ who: owner, name: p.name, look: p.spec, note: p.note, kind, armor: armorFromName(p.name, kind === 'hero' ? 4 : 2) }, { src: 'lab' });
+    }
     else if (out === 'vehicle') made = addVeh({ name: p.name, desc: p.note, owner }, { src: 'lab' });
     if (made) { p.released.push(made.id); projLog(p, `Выпущено: ${made.name || p.name}`, 'stage'); logFeed(`Из лабы: ${p.name}`, 'lab'); touch(); }
     return made;
@@ -1258,25 +1539,33 @@ function autoDice(type) {
 const holderOf = (it) => dyn(it.id)?.holder || it.owner;
 function personLine(who) {
     const W = world();
-    const list = carried(who);
+    // 0.6: сначала то, что в руках и на теле, потом сумки и что в них (в сумке — не под рукой)
+    const rank = (it) => { const x = W.items.get(it.id); return x?.hands ? 0 : x?.in ? 3 : isBag(it) ? 2 : D.isGun(it.kind) ? 1 : 1.5; };
+    const list = carried(who).sort((a, b) => rank(a) - rank(b));
     if (!list.length) return '';
-    const parts = list.slice(0, 8).map(it => {
+    const parts = list.slice(0, 10).map(it => {
         const s = W.items.get(it.id);
         const sl = D.slotById(s.slot);
         const bits = [];
+        if (isBag(it)) {
+            const n = bagItems(it).length;
+            return `${it.name}${it.model ? ` (${it.model})` : ''} — ${D.bagType(it.bag.type).on}${n ? `, внутри ${n}` : ', пустая'}`;
+        }
+        const inB = s.in ? itemById(s.in) : null;
         if (D.isGun(it.kind) && it.cap) bits.push(s.inMag <= 0 ? 'ПУСТО' : `${s.inMag}/${it.cap}`);
         if (D.isGun(it.kind) && s.mags.length) bits.push(`+${s.mags.length} маг.`);
         if (it.gadget?.max) bits.push(s.charges <= 0 ? 'зарядов нет' : `${s.charges} зар.`);
         if (['throw', 'explosive'].includes(it.kind)) bits.push(`×${s.qty}`);
         if (s.state === 'jammed') bits.push('ЗАКЛИНИЛ');
         if (s.hands) bits.push('в руках');
+        else if (inB) bits.push(`${D.bagType(inB.bag?.type).word} «${inB.name}» — не под рукой`);
         else if (sl && !sl.hand) bits.push(sl.short);
         if (it.mods.length) bits.push(it.mods.slice(0, 2).join(', '));
         if (it.kind === 'armor' && it.armor) bits.push(D.ARMOR_STOPS[it.armor.level]);
         if (it.legend) bits.push(`паспорт на «${it.legend.alias || '?'}»${it.legend.burned ? ' — СГОРЕЛ' : ''}`);
         return `${it.name}${it.caliber ? ` (${it.caliber})` : ''}${bits.length ? ` — ${bits.join(', ')}` : ''}`;
     });
-    return `${short(who)}: ${parts.join('; ')}${list.length > 8 ? `; и ещё ${list.length - 8}` : ''}`;
+    return `${short(who)}: ${parts.join('; ')}${list.length > 10 ? `; и ещё ${list.length - 10}` : ''}`;
 }
 function gadgetLines(who) {
     return carried(who).filter(it => it.gadget && (it.gadget.does || it.gadget.limit)).slice(0, 3)
@@ -1304,7 +1593,7 @@ function suitLines() {
     const out = [];
     for (const s of M().suits) {
         const d = sdyn(s.id);
-        if (!d || !d.worn || !here.some(n => same(n, s.who))) continue;
+        if (!d || !suitWorn(s) || !here.some(n => same(n, s.who))) continue;
         const dz = D.SZONES.filter(([z]) => (d.dmg[z] || 0) >= 25).map(([z, t]) => `${t} ${d.dmg[z] >= 70 ? 'разбит' : 'повреждён'}`);
         const sys = s.systems.filter(y => num(y.pct, 100) < 60).map(y => `${y.name} ${y.pct}%`);
         const st = suitStats(s);
@@ -1375,8 +1664,8 @@ export function chronHook(i = lastIndex()) {
     const veh = M().vehicles.filter(v => { const s = W.veh.get(v.id); if (!s || s.state === 'lost') return false; return (s.driver && here.some(n => same(n, s.driver))) || recent(s) || (l && s.where && (l.includes(norm(s.where)) || norm(s.where).includes(l))) || (vehWords && here.some(n => same(n, v.owner))) || norm(text).includes(norm(v.name).replace(/[«»]/g, '')); }).slice(0, 5);
     if (veh.length) lines.push(`техника — ${veh.map(v => `${v.id} ${v.name} (${short(v.owner) || '—'}, бак ${W.veh.get(v.id).fuel}%)`).join('; ')}`);
     const suitWords = SUIT_RE.test(text);
-    const suits = M().suits.filter(s => { const d = W.suits.get(s.id); return here.some(n => same(n, s.who)) && (d?.worn || recent(d) || suitWords); }).slice(0, 5);
-    if (suits.length) lines.push(`костюмы — ${suits.map(s => `${s.id} ${short(s.who)}: ${s.name}${W.suits.get(s.id)?.worn ? ' (надет)' : ''}`).join('; ')}`);
+    const suits = M().suits.filter(s => { const d = W.suits.get(s.id); return here.some(n => same(n, s.who)) && (suitWorn(s) || recent(d) || suitWords); }).slice(0, 5);
+    if (suits.length) lines.push(`костюмы — ${suits.map(s => `${s.id} ${short(s.who)}: ${s.name}${suitWorn(s) ? ' (надет)' : ''}`).join('; ')}`);
     const pl = LAB_RE.test(text) ? projectsNow().filter(p => !p.dead && (W.proj.get(p.id)?.stage ?? 0) < D.STAGES.length - 1).slice(0, 6) : [];
     if (pl.length) lines.push(`проекты лабы — ${pl.map(p => `${p.id} ${p.name} (${D.STAGES[W.proj.get(p.id)?.stage ?? 0]})`).join('; ')}`);
     return { key: '"ang": {}', rule: CHRON_RULE, input: `АНГАР: ${lines.join('. ') || 'в списке пусто — смотри только seen и newlab'}.`, tokens: 300 };

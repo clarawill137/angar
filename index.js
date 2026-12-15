@@ -109,6 +109,9 @@ globalThis.Angar = {
     openKit: (who, scen = 'home') => U.openKit(who, scen),
     // 0.5.1 — для Life (страница героя): что у человека при себе сейчас; gun — огнестрел
     carried: (who) => { try { return C.carried(who).map(it => ({ id: it.id, name: it.name, kind: it.kind, gun: D.isGun(it.kind) })); } catch (e) { console.warn('[Ангар] при себе', e); return []; } },
+    // 0.6 — для Life → Вещи и Гараж: всё Ангара у человека (вещи, сумки и что в них, костюмы, техника) и карточка по тапу
+    inventory: (who) => { try { return C.inventory(who); } catch (e) { console.warn('[Ангар] инвентарь', e); return { items: [], vehicles: [] }; } },
+    openThing: (id) => { const hall = C.vehById(id) ? 'gar' : C.suitById(id) ? 'suit' : 'arm'; U.open(hall, id); },
 };
 
 /** Лаба Арта переезжает сюда, как только чат открыт (иначе обе лабы считали бы работу по постам). */

@@ -159,6 +159,7 @@ export const isOpen = () => !!document.getElementById('ang-dialog')?.open;
 export function open(hall = null, id = null) {
     if (!C.hasChat()) { C.toast('info', 'Сначала открой чат'); return; }
     try { C.seed(); C.migrateArtur(); C.heroImport(); } catch (e) { console.warn('[Ангар] старт чата', e); }
+    try { C.seedBags(); } catch (e) { console.warn('[Ангар] сумки', e); }
     let orders = [];
     try { orders = C.runOrders(); } catch (e) { console.warn('[Ангар] поручения Claude', e); }
     C.loadZ().then(() => { if (isOpen()) render(); });
@@ -227,7 +228,7 @@ function go(hall, sub = null) {
 
 // ───────────── Оружейная ─────────────
 
-const ARM_SUBS = [['people', 'Люди', 'user'], ['wall', 'Стена', 'layers'], ['table', 'Стол', 'table'], ['stash', 'Тайники', 'vault'], ['legend', 'Легенды', 'passport'], ['ammo', 'Патроны', 'ammo'], ['range', 'Тир', 'target'], ['spar', 'Зал', 'hand']];
+const ARM_SUBS = [['people', 'Люди', 'user'], ['bags', 'Сумки', 'bag'], ['wall', 'Стена', 'layers'], ['table', 'Стол', 'table'], ['stash', 'Тайники', 'vault'], ['legend', 'Легенды', 'passport'], ['ammo', 'Патроны', 'ammo'], ['range', 'Тир', 'target'], ['spar', 'Зал', 'hand']];
 function subsNav(list, cur) { return `<div class="ang-subs">${list.map(([id, t, i]) => `<button class="${cur === id ? 'on' : ''}" data-g="sub" data-v="${id}">${ic(i)}<span>${t}</span></button>`).join('')}</div>`; }
 function suggestRow(kinds) {
     const list = C.suggestions().filter(e => kinds.includes(e.kind === 'lab' ? 'lab' : ['car', 'bike', 'truck', 'boat', 'jet', 'ship'].includes(e.kind) ? 'veh' : 'item'));
@@ -238,7 +239,7 @@ function suggestRow(kinds) {
 function armHtml() {
     const sub = ui.sub.arm || 'people';
     const top = `<div class="ang-actions">${btn('kit', `${ic('sparkles')} Набор от ИИ`, '', 'primary')}${btn('hall', `${ic('store')} Магазин`, 'data-v="shop"')}${btn('story', busy('story:arm') ? spin : ic('scroll'), 'data-v="arm" title="Из истории"', 'ico')}${btn('newItem', ic('plus'), 'title="Добавить вещь"', 'ico')}</div>`;
-    const body = { people: armPeople, wall: armWall, table: armTable, stash: armStash, legend: armLegend, ammo: armAmmo, range: armRange, spar: armSpar }[sub]();
+    const body = { people: armPeople, bags: armBags, wall: armWall, table: armTable, stash: armStash, legend: armLegend, ammo: armAmmo, range: armRange, spar: armSpar }[sub]();
     return `${top}${subsNav(ARM_SUBS, sub)}${suggestRow(['item'])}${body}`;
 }
 function itemCard(it, opts = {}) {
@@ -287,6 +288,31 @@ function armPeople() {
     <div class="ang-list">${on.map(it => itemCard(it)).join('') || empty('Ничего. Добавь вещь, купи в магазине или собери набор от ИИ.')}</div>
     ${off.length ? `${sec('Дома и в тайниках', String(off.length))}<div class="ang-list">${off.map(it => itemCard(it)).join('')}</div>` : ''}`;
 }
+// ───────────── 0.6: сумки ─────────────
+const bagSuggest = (list, scen) => { const pref = D.bagScen(scen).bag; const r = (b) => { const i = pref.indexOf(b.bag.type); return i < 0 ? 99 : i; }; return [...list].sort((a, b) => r(a) - r(b))[0] || null; };
+function bagCard(b) {
+    const used = C.bagUsed(b), cap = C.bagCap(b), n = C.bagItems(b).length;
+    const t = D.bagType(b.bag.type);
+    const w = C.bagWith(b);
+    return `<button class="ang-bagcard${w ? ' with' : ''}" data-g="bag" data-id="${esc(b.id)}">
+        <span class="ang-bagimg${b.img ? '' : ' ph'}">${b.img ? `<img src="${esc(b.img)}" alt="" loading="lazy">` : ic('bag')}</span>
+        <b>${esc(b.name)}</b><small>${esc(b.model || t.name)}</small>
+        ${bar(used / cap * 100, used > cap ? 'bad' : '')}<em>${n ? `${n} ${plural(n, 'вещь', 'вещи', 'вещей')} · ` : ''}место ${used}/${cap}</em>
+        <div class="ang-srow">${w ? chip(t.on, 'ok') : chip(C.dyn(b.id)?.where || 'дома')}</div></button>`;
+}
+function armBags() {
+    const who = ui.who || C.userName();
+    const list = C.bagsOf(who);
+    const scen = D.bagScen(ui.bagScen || 'daily');
+    const best = bagSuggest(list, scen.id);
+    return `${whoChips(who)}
+    <div class="ang-hint">Куда идёшь — такую сумку и бери. Тап по сумке: кладёшь вещи, видно место и что забыли; «Выхожу» — сумка и всё в ней при тебе. Вид — скином из Гардероба (его сумки).</div>
+    ${segs('bagScenTop', scen.id, D.BAG_SCEN.map(x => [x.id, x.name]))}
+    ${best ? `<div class="ang-kv">${ic('sparkles')}<span>${esc(scen.name)} — подойдёт «${esc(best.name)}»</span>${btn('bag', 'Собрать', attr({ id: best.id, scen: scen.id }), 'sm primary')}</div>` : ''}
+    <div class="ang-bags">${list.map(bagCard).join('') || empty('Сумок нет.')}</div>
+    <div class="ang-actions">${btn('newBag', `${ic('plus')} Сумка`, '', 'primary')}</div>`;
+}
+
 function armWall() {
     const g = D.WALL.find(w => w[0] === ui.wall) || D.WALL[0];
     const list = C.M().items.filter(it => g[2].includes(it.kind));
@@ -520,10 +546,10 @@ function suitHtml() {
     const m = C.M();
     const by = new Map();
     for (const s of m.suits) { const w = C.canon(s.who) || '—'; if (!by.has(w)) by.set(w, []); by.get(w).push(s); }
-    const card = (s) => { const d = C.sdyn(s.id); const dmg = d ? Math.round(D.SZONES.reduce((a, [z]) => a + (d.dmg[z] || 0), 0) / D.SZONES.length) : 0; return `<button class="ang-scard${d?.worn ? ' worn' : ''}" data-g="suit" data-id="${esc(s.id)}">
+    const card = (s) => { const d = C.sdyn(s.id); const worn = C.suitWorn(s); const dmg = d ? Math.round(D.SZONES.reduce((a, [z]) => a + (d.dmg[z] || 0), 0) / D.SZONES.length) : 0; return `<button class="ang-scard${worn ? ' worn' : ''}" data-g="suit" data-id="${esc(s.id)}">
         <span class="ang-simg${s.img ? '' : ' ph'}">${s.img ? `<img src="${esc(s.img)}" alt="" loading="lazy">` : ic('shield')}</span>
         <b>${esc(s.name)}</b><small>${esc([D.SKINDS.find(k => k[0] === s.kind)?.[1], d?.where].filter(Boolean).join(' · '))}</small>
-        <div class="ang-srow">${d?.worn ? chip('надет', 'ok') : ''}${d?.st && d.st !== 'intact' ? chip(D.SUIT_ST[d.st], d.st === 'lost' ? 'bad' : 'warn') : ''}${s.main ? chip('основной') : ''}${dmg ? chip(`урон ${dmg}%`, 'warn') : ''}</div></button>`; };
+        <div class="ang-srow">${worn ? chip('надет', 'ok') : ''}${C.suitLook(s) ? chip('👗 образ') : ''}${d?.st && d.st !== 'intact' ? chip(D.SUIT_ST[d.st], d.st === 'lost' ? 'bad' : 'warn') : ''}${s.main ? chip('основной') : ''}${dmg ? chip(`урон ${dmg}%`, 'warn') : ''}</div></button>`; };
     return `<div class="ang-actions">${btn('newSuit', `${ic('plus')} Костюм`, '', 'primary')}${btn('story', busy('story:suit') ? spin : `${ic('scroll')} Из истории`, 'data-v="suit"', 'ghost')}${btn('heroPull', ic('refresh'), 'title="Подтянуть из Life → Герои"', 'ico ghost')}</div>
     <div class="ang-hint">Основной костюм уходит в Life → Герои: кадры Оператора видят, как он выглядит, и берут картинку рефом.</div>
     ${[...by.entries()].map(([w, list]) => `${sec(`${ava(w, 'xs')} ${esc(C.short(w))}`, String(list.length))}<div class="ang-suits">${list.map(card).join('')}</div>`).join('') || empty('Костюмов нет.')}`;
@@ -572,7 +598,7 @@ function paintModal() {
     let html = '';
     try {
         html = {
-            item: itemSheet, veh: vehSheet, suit: suitSheet, proj: projSheet, good: goodSheet, kit: kitSheet, story: storySheet,
+            item: itemSheet, bag: bagSheet, veh: vehSheet, suit: suitSheet, proj: projSheet, good: goodSheet, kit: kitSheet, story: storySheet,
             insight: insightSheet, exp: expSheet, proto: protoSheet, pick: pickSheet, form: formSheet, zoom: zoomSheet, up: upSheet, fuse: fuseSheet,
         }[ui.modal.kind]?.() || '';
     } catch (err) { console.error('[Ангар] лист', err); html = `<div class="ang-sheet">${empty(`Лист упал: ${esc(err?.message || err)}`)}${btn('closeModal', 'Закрыть')}</div>`; }
@@ -588,10 +614,53 @@ const sheetHead = (title, right = '') => `<div class="ang-sheet-h"><b>${title}</
 const imgBox = (src, drawG, id, label, icon) => `<div class="ang-imgbox">${src ? `<img src="${esc(src)}" alt="" data-g="zoom" data-v="${esc(src)}">` : `<div class="ang-ph">${ic(icon, 'xl')}</div>`}
     <div class="ang-imgbtns">${btn(drawG, busy(`${drawG}:${id}`) ? spin : `${ic('wand')} ${esc(label)}`, attr({ id }), 'sm')}<label class="ang-btn sm ghost">${ic('upload')}<input type="file" accept="image/*" data-gup="${drawG}" data-id="${esc(id)}" hidden></label></div></div>`;
 function openSheetFor(hall, id) {
-    if (C.itemById(id)) modal('item', { id });
+    if (C.isBag(C.itemById(id))) modal('bag', { id });
+    else if (C.itemById(id)) modal('item', { id });
     else if (C.vehById(id)) modal('veh', { id });
     else if (C.suitById(id)) modal('suit', { id });
     else if (C.projById(id)) modal('proj', { id });
+}
+
+function bagSheet() {
+    const b = C.bagById(ui.modal.id);
+    if (!b) return `<div class="ang-sheet">${sheetHead('Сумка')}${empty('Не найдена.')}</div>`;
+    const id = b.id;
+    const W = C.world();
+    const who = C.canon(W.items.get(id)?.holder || b.owner) || C.userName();
+    const scen = D.bagScen(b.bag.scen);
+    const inside = C.bagItems(b);
+    const used = C.bagUsed(b), cap = C.bagCap(b), free = cap - used;
+    const w = C.bagWith(b);
+    const pool = C.M().items.filter(it => { const x = W.items.get(it.id); return !C.isBag(it) && !inside.includes(it) && x && (C.same(it.owner, who) || C.same(x.holder, who)) && !['lost', 'broken'].includes(x.state) && !(it.kind === 'armor' && x.slot === 'body'); });
+    const rules = C.forgotRules(b, scen.id);
+    const ai = b.bag.ai && b.bag.ai.scen === scen.id ? b.bag.ai.list : null;
+    let skins = [];
+    try { skins = globalThis.Wardrobe?.bags?.(who) || []; } catch { /* */ }
+    const lay = b.bag.lay && b.bag.layScen === scen.id ? b.bag.lay : '';
+    const tile = (it, g) => {
+        const x = W.items.get(it.id);
+        const sz = C.sizeOf(it);
+        const no = g === 'bagPut' && sz > free + 1e-9;
+        return `<button class="ang-tile${no ? ' no' : ''}" data-g="${g}" data-id="${esc(it.id)}" data-bag="${esc(id)}">${thumb(it.img, kic(it.kind))}<b>${esc(it.name)}</b><small>${esc([C.ammoLine(it, x), g === 'bagPut' ? (x?.hands ? 'в руках' : x?.in ? 'в другой сумке' : x?.where || D.slotById(x?.slot)?.short || 'при себе') : '', `место ${sz}`].filter(Boolean).join(' · '))}</small></button>`;
+    };
+    const fl = (x) => { const add = x.add ? C.itemById(x.add) : null; return `<div class="ang-forgot-r">${ic('alert')}<div><b>${esc(x.t)}</b>${x.why ? `<small>${esc(x.why)}</small>` : ''}</div>${add ? btn('bagPut', `${ic('plus')} ${esc(C.cut(add.name, 22))}`, attr({ id: add.id, bag: id }), 'sm') : ''}</div>`; };
+    return `<div class="ang-sheet">${sheetHead(`${ic('bag')} ${esc(b.name)}`, `<small class="ang-mute">${esc(C.short(who))}</small>`)}
+    ${imgBox(b.img, 'drawItem', id, 'Нарисовать', 'bag')}
+    ${skins.length ? `<div class="ang-skins">${skins.map(x => `<button class="ang-skin${b.bag.skin === x.id ? ' on' : ''}" data-g="bagSkin" data-id="${esc(id)}" data-v="${esc(x.id)}">${thumb(x.img, ic('bag'))}<span>${esc(C.cut(x.name, 28))}</span></button>`).join('')}${b.bag.skin ? btn('bagSkin', 'без скина', attr({ id, v: '' }), 'sm ghost') : ''}</div>`
+        : '<div class="ang-hint">Скины — сумки из Гардероба (рюкзак, клатч, сумка): положи такую в шкаф Гардероба — она появится здесь.</div>'}
+    ${segs('bagScen', scen.id, D.BAG_SCEN.map(x => [x.id, x.name]), attr({ id }))}
+    <div class="ang-prog">${bar(used / cap * 100, used > cap ? 'bad' : '')}<b>${used}/${cap}</b></div>
+    <div class="ang-actions">${w ? btn('bagHome', `${ic('home')} Оставить дома`, attr({ id }), 'primary') : btn('bagTake', `${ic('arrow')} Выхожу с ней`, attr({ id }), 'primary')}${btn('bagLay', busy(`bagLay:${id}`) ? spin : `${ic('camera')} Раскладка`, attr({ id }) + ' title="Картинка под сцену: сумка открыта, всё разложено рядом"', 'ghost')}</div>
+    ${lay ? `<div class="ang-imgbox lay"><img src="${esc(lay)}" alt="" data-g="zoom" data-v="${esc(lay)}"></div>` : ''}
+    ${sec('В сумке', String(inside.length))}
+    <div class="ang-table">${inside.map(it => tile(it, 'bagOut')).join('') || '<div class="ang-mute">пусто — тапни вещи ниже</div>'}</div>
+    ${sec('Что забыли')}
+    <div class="ang-forgot">${rules.map(fl).join('') || '<div class="ang-mute">по правилам — ничего</div>'}${ai ? (ai.map(fl).join('') || '<div class="ang-mute">ИИ: ничего не забыли</div>') : ''}
+    ${btn('bagAsk', busy(`bagAsk:${id}`) ? spin : `${ic('sparkles')} Спросить ИИ`, attr({ id }), 'sm ghost')}</div>
+    ${sec('Положить', String(pool.length))}
+    <div class="ang-table">${pool.map(it => tile(it, 'bagPut')).join('') || empty('Больше нечего: всё уже в сумке.')}</div>
+    <div class="ang-grid2">${field('Название', inp('it', id, 'name', b.name))}${field('Вид', `<select data-gf="bag:type" data-id="${esc(id)}">${D.BAG_TYPES.map(x => `<option value="${x.id}" ${x.id === b.bag.type ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`)}${field('Чья', sel('it', id, 'owner', b.owner, peopleList().map(n => [n, C.short(n)])))}${field('Место', `<input type="number" data-gf="bag:cap" data-id="${esc(id)}" value="${cap}" min="1" max="60">`)}</div>
+    <div class="ang-row end">${btn('delItem', `${ic('trash')} Удалить`, attr({ id }), 'sm ghost danger')}</div></div>`;
 }
 
 function itemSheet() {
@@ -679,15 +748,24 @@ function vehSheet() {
     <div class="ang-row end">${btn('delVeh', `${ic('trash')} Удалить`, attr({ id }), 'sm ghost danger')}</div></div>`;
 }
 
+/** 0.6: образ «Миссия» в Гардеробе — её выбор 15.12. Есть — открыть; нет — сделать. */
+function wdRow(s) {
+    if (!globalThis.Wardrobe?.upsertMission) return '';
+    const look = C.suitLook(s);
+    if (!look) return `<div class="ang-row wrap">${btn('suitWd', busy(`wd:${s.id}`) ? spin : `${ic('sparkles')} В Гардероб образом «Миссия»`, attr({ id: s.id }), 'sm')}<small class="ang-mute">нарисует ${esc(C.short(s.who) || 'владельца')} в нём в полный рост</small></div>`;
+    return `<button class="ang-wdrow" data-g="suitWdOpen" data-id="${esc(s.id)}">${thumb(look.img, ic('shield'))}<span><b>Образ «Миссия» в Гардеробе</b><small>${busy(`wd:${s.id}`) ? 'обновляю…' : look.drawing ? 'рисуется…' : look.worn ? 'надет' : 'не надет'} · открыть</small></span></button>`;
+}
 function suitSheet() {
     const s = C.suitById(ui.modal.id);
     if (!s) return `<div class="ang-sheet">${sheetHead('Костюм')}${empty('Не найден.')}</div>`;
     const d = C.sdyn(s.id);
     const id = s.id;
     const st = C.suitStats(s);
+    const worn = C.suitWorn(s);
     return `<div class="ang-sheet">${sheetHead(`${ic('shield')} ${esc(s.name)}`)}
     ${imgBox(s.img, 'drawSuit', id, 'Нарисовать', 'shield')}
-    <div class="ang-row wrap">${btn('worn', d.worn ? `${ic('check')} Надет` : 'Надеть', attr({ id }), d.worn ? 'sm primary' : 'sm')}${btn('mainSuit', s.main ? `${ic('check')} Основной` : 'Сделать основным', attr({ id }), s.main ? 'sm primary' : 'sm ghost')}</div>
+    ${wdRow(s)}
+    <div class="ang-row wrap">${btn('worn', worn ? `${ic('check')} Надет` : 'Надеть', attr({ id }), worn ? 'sm primary' : 'sm')}${btn('mainSuit', s.main ? `${ic('check')} Основной` : 'Сделать основным', attr({ id }), s.main ? 'sm primary' : 'sm ghost')}</div>
     ${segs('sst', d.st, Object.entries(D.SUIT_ST), attr({ id }))}
     ${sec('Урон по зонам')}<div class="ang-szones">${D.SZONES.map(([z, t]) => `<div class="ang-sz"><span>${esc(t)}</span>${bar(d.dmg[z] || 0, (d.dmg[z] || 0) >= 70 ? 'bad' : (d.dmg[z] || 0) >= 25 ? 'warn' : 'ok')}${btn('sdmg', '−', attr({ id, z, v: -25 }), 'sm ghost')}${btn('sdmg', '+', attr({ id, z, v: 25 }), 'sm ghost')}</div>`).join('')}</div>
     ${sec('Характеристика')}<div class="ang-stats">${statRow('броня', s.armor)}${statRow('подвижность', st.mob)}${statRow('скрытность', st.stealth)}${statRow('автономность', st.power)}</div>
@@ -1065,7 +1143,7 @@ const HANDLERS = {
     who: (el) => { ui.who = el.dataset.v; render(); },
     addPerson: () => form('Другой человек', [{ k: 'n', label: 'Имя', ph: 'Элена Каррера' }], (v) => { const n = v.n.trim(); if (!n) return false; ui.who = C.canon(n); ui.extraPeople = [...(ui.extraPeople || []), ui.who]; return true; }),
     wall: (el) => { ui.wall = el.dataset.v; render(); },
-    item: (el) => modal('item', { id: el.dataset.id }),
+    item: (el) => modal(C.isBag(C.itemById(el.dataset.id)) ? 'bag' : 'item', { id: el.dataset.id }),
     veh: (el) => { ui.zone = ''; modal('veh', { id: el.dataset.id }); },
     suit: (el) => modal('suit', { id: el.dataset.id }),
     proj: (el) => modal('proj', { id: el.dataset.id }),
@@ -1294,8 +1372,10 @@ const HANDLERS = {
     delVeh: (el) => { if (!confirm('Удалить технику?')) return; C.delVeh(el.dataset.id); closeModal(); },
     // костюмы
     newSuit: () => form('Новый костюм', [{ k: 'name', label: 'Название', ph: 'Солярис, мк III' }, { k: 'who', label: 'Чей', type: 'select', v: ui.who || C.userName(), list: peopleList().map(n => [n, C.short(n)]) }, { k: 'kind', label: 'Вид', type: 'select', v: 'hero', list: D.SKINDS }, { k: 'look', label: 'Как выглядит', type: 'area', rows: 3, ph: 'для кадров: силуэт, цвета, материалы' }],
-        (v) => { if (!v.name.trim()) return false; const s = C.addSuit({ name: v.name.trim(), who: v.who, kind: v.kind, look: v.look.trim() }); after(); modal('suit', { id: s.id }); return 'keep'; }),
-    worn: (el) => { const d = C.sdyn(el.dataset.id); C.setSdyn(el.dataset.id, { worn: !d.worn, where: !d.worn ? 'на нём' : d.where === 'на нём' ? '' : d.where }); after(); },
+        (v) => { if (!v.name.trim()) return false; const s = C.addSuit({ name: v.name.trim(), who: v.who, kind: v.kind, look: v.look.trim() }); after(); modal('suit', { id: s.id }); if (globalThis.Wardrobe?.upsertMission) withBusy(`wd:${s.id}`, () => C.toWardrobe(s)); return 'keep'; }),
+    worn: (el) => { const s = C.suitById(el.dataset.id); C.setWorn(s, !C.suitWorn(s)); after(); },
+    suitWd: (el) => { const s = C.suitById(el.dataset.id); withBusy(`wd:${s.id}`, async () => { const r = await C.toWardrobe(s); C.toast(r ? 'success' : 'warning', r ? `Образ «Миссия» — в Гардеробе${r.created ? ', рисуется' : ''}` : 'Нужен Гардероб 1.9+'); }); },
+    suitWdOpen: (el) => { const s = C.suitById(el.dataset.id); if (!s) return; close(); setTimeout(() => { try { globalThis.Wardrobe?.openMission?.(C.wdKey(s)); } catch (e) { console.warn('[Ангар] Гардероб', e); } }, 260); },
     mainSuit: (el) => { const s = C.suitById(el.dataset.id); for (const x of C.M().suits) if (C.same(x.who, s.who)) x.main = x.id === s.id ? !s.main : false; if (s.main && C.heroSync(s)) C.toast('success', 'Ушёл в Life → Герои: кадры увидят костюм'); after(); },
     sst: (el) => { C.setSdyn(el.dataset.id, { st: el.dataset.v }); after(); },
     sdmg: (el) => { const d = C.sdyn(el.dataset.id); const z = el.dataset.z; C.setSdyn(el.dataset.id, { dmg: { ...d.dmg, [z]: C.clamp((d.dmg[z] || 0) + Number(el.dataset.v)) } }); after(); },
@@ -1321,9 +1401,32 @@ const HANDLERS = {
     release: (el) => {
         const p = C.projById(el.dataset.id);
         if (p.out === 'mod') { labToUp(p); return; }
-        const made = C.release(p);
-        if (made) { after(); C.toast('success', `«${made.name}» — в ${C.vehById(made.id) ? 'гараже' : C.suitById(made.id) ? 'костюмах' : 'оружейной'}`); }
+        // 0.6: кому — тот, кто в названии («… для Баки»), первым
+        const guess = C.ownerFromName(p.name);
+        const list = peopleList();
+        const order = guess ? [guess, ...list.filter(n => !C.same(n, guess))] : list;
+        pick(`«${p.name}» — кому`, order.map((n, i) => ({ ico: 'user', t: C.short(n), s: i === 0 && guess ? 'по названию' : C.same(n, C.userName()) ? 'ты' : '', n })), (x) => {
+            const made = C.release(p, '', { who: x.n });
+            if (!made) return;
+            after();
+            const suit = C.suitById(made.id);
+            C.toast('success', `«${esc(made.name)}» → ${esc(C.short(x.n))}, ${C.vehById(made.id) ? 'в гараже' : suit ? 'в костюмах' : 'в оружейной'}`);
+            if (suit && globalThis.Wardrobe?.upsertMission) withBusy(`wd:${suit.id}`, async () => { const r = await C.toWardrobe(suit); if (r) C.toast('success', `Образ «Миссия» — в Гардеробе${r.created ? ', рисуется' : ''}`); });
+        }, { hint: 'У кого будет — первым тот, кто в названии.' });
     },
+    // 0.6: сумки
+    bag: (el) => { if (el.dataset.scen) { const b = C.bagById(el.dataset.id); if (b) b.bag.scen = el.dataset.scen; } modal('bag', { id: el.dataset.id }); },
+    newBag: () => form('Новая сумка', [{ k: 'type', label: 'Какая', type: 'select', v: 'bag', list: D.BAG_TYPES.map(x => [x.id, x.name]) }, { k: 'name', label: 'Название', ph: 'рюкзак на задания' }, { k: 'who', label: 'Чья', type: 'select', v: ui.who || C.userName(), list: peopleList().map(n => [n, C.short(n)]) }],
+        (v) => { const b = C.addBag({ type: v.type, name: v.name.trim(), owner: v.who }); after(); modal('bag', { id: b.id }); return 'keep'; }),
+    bagScenTop: (el) => { ui.bagScen = el.dataset.v; render(); },
+    bagScen: (el) => { const b = C.bagById(el.dataset.id); if (!b) return; b.bag.scen = D.bagScen(el.dataset.v).id; ui.bagScen = b.bag.scen; after(); },
+    bagPut: (el) => { const r = C.packIn(el.dataset.id, el.dataset.bag); if (!r.ok) { C.toast('warning', r.need ? `Не влезет: нужно ${r.need}, свободно ${r.free}` : 'Это в сумку не положить'); return; } after(); },
+    bagOut: (el) => { C.unpack(el.dataset.id); after(); },
+    bagTake: (el) => { const b = C.bagTake(el.dataset.id); if (b) C.toast('success', `«${esc(b.name)}» с собой — сборы уйдут в следующий пост`); after(); },
+    bagHome: (el) => { C.bagHome(el.dataset.id); after(); },
+    bagSkin: (el) => { C.setSkin(el.dataset.id, el.dataset.v); after(); },
+    bagAsk: (el) => { const b = C.bagById(el.dataset.id); if (b) withBusy(`bagAsk:${b.id}`, async () => { const l = await C.forgotAsk(b); if (!l.length) C.toast('success', 'ИИ: ничего не забыли'); }); },
+    bagLay: (el) => { const b = C.bagById(el.dataset.id); if (b) withBusy(`bagLay:${b.id}`, () => C.drawLay(b)); },
     bury: (el) => { const p = C.projById(el.dataset.id); form('На кладбище', [{ k: 'why', label: 'Что случилось', type: 'area', rows: 2, ph: 'взорвался / тупик / Амара запретила' }], (v) => { C.bury(p, v.why); after(); modal('proj', { id: p.id }); return 'keep'; }); },
     revive: (el) => { const p = C.revive(C.projById(el.dataset.id)); after(); modal('proj', { id: p.id }); },
     delProj: (el) => { if (!confirm('Удалить проект?')) return; C.delProject(el.dataset.id); closeModal(); },
@@ -1559,6 +1662,12 @@ export function onChange(e) {
     if (ent === 's') { const s = C.suitById(id); if (!s) return; if (key === 'who') s.who = C.canon(v); else setPath(s, key, val); if (s.main && ['look'].includes(key)) C.heroSync(s); afterSoft(); return; }
     if (ent === 'sd') { C.setSdyn(id, { [key]: v.trim() }); afterSoft(); return; }
     if (ent === 'p') { const p = C.projById(id); if (!p) return; if (key === 'team') p.team = v.split(',').map(x => x.trim()).filter(Boolean); else setPath(p, key, val); afterSoft(); return; }
+    if (ent === 'bag') {
+        const b = C.bagById(id); if (!b) return;
+        if (key === 'type') { b.bag.type = D.bagType(v).id; b.bag.cap = D.bagType(v).cap; }
+        if (key === 'cap') b.bag.cap = Math.max(1, Math.min(60, Math.round(Number(v) || 1)));
+        afterSoft(); return;
+    }
     if (ent === 'table') { C.M().table.note = v; C.save(); return; }
     if (ent === 'range') { ui.range.gun[id] = v; return; }
     if (ent === 'shop') { ui.shop.ask = v; return; }
