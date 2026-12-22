@@ -13,7 +13,7 @@ export function setApi(a) { A = a; }
 
 const ctx = () => SillyTavern.getContext();
 export const MODULE = 'angar';
-export const VERSION = '0.6.0';
+export const VERSION = '0.6.1';
 
 // ───────────── мелочи ─────────────
 
@@ -30,9 +30,11 @@ export const d20 = () => 1 + Math.floor(Math.random() * 20);
 const clone = (o) => JSON.parse(JSON.stringify(o ?? null));
 const pad = (n) => String(n).padStart(2, '0');
 
+/** Длинное — начало и длинный конец: «первые 1200 знаков» нынешнего поста — это шапка и один абзац. */
+const mid = (t, n) => { t = String(t || ''); if (t.length <= n) return t; const h = Math.floor(n * 0.35); return `${t.slice(0, h).trimEnd()} […] ${t.slice(-(n - h)).trimStart()}`; };
 export function plain(mes) {
     return String(mes || '')
-        .replace(/<(horae\w*|details|think|thinking|summary|style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+        .replace(/<(horae\w*|details|think|thinking|summary|style|script|compass|matrix|preg)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
         .replace(/<[^>]+>/g, ' ').replace(/```[\s\S]*?```/g, ' ').replace(/[*_~`#|]/g, '').replace(/[ \t]+/g, ' ').trim();
 }
 
@@ -1799,7 +1801,16 @@ export async function pay(amount, label, category = 'оружие', acc = '', wh
 
 // ───────────── запросы к умной модели ─────────────
 
-async function askJson(system, user, tokens, what, check, story = null) {
+const chatNow = () => { try { const c = ctx(); return String(c.getCurrentChatId?.() || c.chatId || ''); } catch { return ''; } };
+/** Пока модель думала, открыли другой чат — чужой ответ сюда не пишем (раньше вещи одной истории ложились в другую). */
+async function stay(p) {
+    const was = chatNow();
+    const r = await p;
+    if (chatNow() !== was) throw new Error('Пока модель думала, открылся другой чат — сюда не записала. Вернись и нажми ещё раз');
+    return r;
+}
+const askJson = (...a) => stay(askJsonRaw(...a));
+async function askJsonRaw(system, user, tokens, what, check, story = null) {
     const msgs = [{ role: 'system', content: system }, { role: 'user', content: user }];
     const o = { what: `Ангар: ${what}`, check };
     if (story && A?.askFillJson && cfg().model === 'deep') return A.askFillJson(msgs, tokens, o, story);
@@ -2099,10 +2110,10 @@ async function historyText() {
     const c = chat();
     const posts = [];
     let pl = 0;
-    for (let i = c.length - 1; i >= 0 && pl < 9000; i--) {
+    for (let i = c.length - 1; i >= 0 && pl < 36000; i--) {
         const m = c[i];
         if (!m || m.extra?.type === 'comment') continue;
-        const t = `[#${i}] ${m.name}: ${cut(plain(m.mes), 1200)}`;
+        const t = `[#${i}] ${m.name}: ${mid(plain(m.mes), posts.length < 2 ? 14000 : 3000)}`;
         posts.unshift(t); pl += t.length;
     }
     if (posts.length) parts.push(`## Последние посты\n${posts.join('\n\n')}`);
