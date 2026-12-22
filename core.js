@@ -13,7 +13,7 @@ export function setApi(a) { A = a; }
 
 const ctx = () => SillyTavern.getContext();
 export const MODULE = 'angar';
-export const VERSION = '0.6.1';
+export const VERSION = '0.7.0';
 
 // ───────────── мелочи ─────────────
 
@@ -199,6 +199,20 @@ export const avatarUrl = (n) => { try { return A?.avatarUrl?.(n, true) || ''; } 
 
 // ───────────── записи постов ─────────────
 
+// Картинка — не история. SLAY, когда дорисует, меняет её тег (путь, loading/decoding, ролик вместо картинки, метка промта), и
+// ключ, посчитанный по всему тексту, «терял» пост: записанное пропадало, хотя история та же. Ключ — по тексту без картинок;
+// записи, сделанные раньше, узнаём по прежнему виду тега и перекладываем под новый ключ.
+const MEDIA_RE = /<(?:img|video)\b(?:[^>"']|"[^"]*"|'[^']*')*>(?:\s*<\/video>)?/gi;
+const VOL_RE = / (?:loading|decoding|preload|poster|data-iig-error)="[^"]*"| (?:controls|autoplay|loop|muted|playsinline)(?=[ >])/gi;
+export const bareText = (s) => { const t = String(s || ''); return /<(?:img|video)\b/i.test(t) ? t.replace(MEDIA_RE, x => (x.length > 12000 ? x : '<media>')) : t; };
+/** Ключи, под которыми этот же текст записывали до сих пор: как есть и с ещё не нарисованной картинкой. */
+export function oldTexts(mes) {
+    const t = String(mes || '');
+    if (!/<(?:img|video)\b/i.test(t)) return [];
+    const gen = t.replace(MEDIA_RE, x => x.replace(VOL_RE, '').replace(/\bsrc="[^"]*"/i, 'src="[IMG:GEN]"'));
+    return [...new Set([t, gen, gen.replace(/,"pm":"[^"]*"/g, '')])];
+}
+
 const keyMemo = new WeakMap();
 function hash(s) {
     try { if (A?.hash) return A.hash(s); } catch { /* */ }
@@ -211,16 +225,49 @@ export function keyOf(m) {
     const mes = m.mes || '', sw = m.swipe_id ?? 0;
     const c = keyMemo.get(m);
     if (c && c.mes === mes && c.sw === sw) return c.key;
-    const key = `${sw}:${hash(mes)}`;
+    const key = `${sw}:${hash(bareText(mes))}`;
     keyMemo.set(m, { mes, sw, key });
     return key;
+}
+/** Запись поста: под нынешним ключом или под прежним (тогда переезжает). */
+export function recOf(m) {
+    const key = keyOf(m), P = key && M().posts;
+    if (!P) return null;
+    if (P[key]) return P[key];
+    const c = keyMemo.get(m), n = Object.keys(P).length;
+    if (!c || !n || c.miss === n) return null;                 // этот текст уже искали среди стольких записей
+    for (const t of oldTexts(m.mes)) {
+        const old = `${m.swipe_id ?? 0}:${hash(t)}`;
+        if (old === key || !P[old]) continue;
+        P[key] = P[old]; delete P[old];
+        P[key].hk ||= hash(old).slice(0, 7);                   // на записи ссылаются по прежнему ключу
+        touch();
+        return P[key];
+    }
+    c.miss = n;
+    return null;
+}
+/** Life поправил текст поста, а пост тот же (дописан хвост, починена плашка, Реплики подменили фразу): запись остаётся за ним. */
+export function rekey(i, oldMes) {
+    const m = chat()[i], P = M().posts;
+    if (!m) return false;
+    const sw = m.swipe_id ?? 0, key = keyOf(m);
+    for (const t of [bareText(oldMes), String(oldMes ?? '')]) {
+        const old = `${sw}:${hash(t)}`;
+        if (old === key || !P[old]) continue;
+        if (!P[key]) { P[key] = P[old]; P[key].hk ||= hash(old).slice(0, 7); }
+        delete P[old];
+        touch();
+        return true;
+    }
+    return false;
 }
 export const chat = () => ctx().chat || [];
 export const lastIndex = () => chat().length - 1;
 export function eventsAt(i) {
     const m = chat()[i];
     if (!m || m.extra?.type === 'comment') return null;
-    return M().posts[keyOf(m)]?.ev || null;
+    return recOf(m)?.ev || null;
 }
 
 // ───────────── вещи: базовые значения ─────────────
@@ -1079,7 +1126,7 @@ export function applyExp(r, scene) {
 }
 /** Готово → выпустить: вещь в Оружейную, мод на технику или костюм, новую технику. */
 /** 0.6: «Выпустить» — кому: тот, кто в названии («… для Баки» → Баки), иначе персона. */
-const CAST_RE = [[/^(баки|бак|bucky|барнс|barnes|джеймс|james)$/, /баки|bucky|barnes|барнс/i], [/^(хеди|hedy|тео|барлоу|barlow)$/, /хеди|hedy|тео\b|теодор|barlow|барлоу/i],
+const CAST_RE = [[/^(баки|бак|bucky|барнс|barnes|джеймс|james)$/, /баки|bucky|barnes|барнс/i], [/^(хеди|hedy|тео|барлоу|barlow)$/, /хеди|hedy|тео(?![а-яёa-z0-9])|теодор|barlow|барлоу/i],
     [/^(тони|tony|старк|stark)$/, /тони|tony|stark|старк/i], [/^(наташ\S*|natasha|нат|романофф)$/, /наташ|natasha|romanoff|романофф/i], [/^(стив\S*|steve|роджерс\S*)$/, /стив|steve|rogers|роджерс/i]];
 export function ownerFromName(name) {
     const m = norm(name).match(/(?:^|\s)для\s+([^\s,.;:!?()]+)/);
@@ -1231,7 +1278,7 @@ export function workerOf(who) {
     if (norm(who) === norm(D.MASTER)) return { master: true, share: 1, tag: D.MASTER };
     return D.WORKERS.find(w => w.re.test(who)) || null;
 }
-const isHedy = (who) => /хеди|hedy|тео\b|теодор/i.test(String(who || ''));
+const isHedy = (who) => /хеди|hedy|тео(?![а-яёa-z0-9])|теодор/i.test(String(who || ''));
 /** Цена работ: мастер со стороны — целиком, свои руки — детали (доля). */
 export function upCost(up, who) {
     const w = workerOf(who);
@@ -1477,21 +1524,21 @@ function recentEv(n = 3) {
     }
     return out;
 }
-const FIGHT_RE = /стрел|выстрел|перестрел|пальб|огонь!|пули|очеред|прицел|ствол|курок|спуск|засад|граната|нож[а-я]*\s+(в|под|меж)|бой\b|драк|shoot|gunfire|ambush/i;
+// 0.7: бой и погоня — по словам последних постов (data.js → fightIn, chaseIn), но не в постели: там «выстрел» — всегда сравнение
+const intimate = () => { try { return !!globalThis.LifeBridge?.api?.senses?.mood?.()?.intimOn; } catch { return false; } };
+/** Хвосты двух последних постов: что происходит сейчас. */
+function tails(n = 2) {
+    const c = chat(), out = [];
+    for (let i = c.length - 1; i >= 0 && out.length < n; i--) if (c[i] && c[i].extra?.type !== 'comment') out.push(plain(c[i].mes).slice(-2500));
+    return out.join('\n');
+}
 export function fighting() {
     const ev = recentEv(3);
     if (ev.some(e => ['fire', 'draw', 'jam'].includes(e.t))) return true;
     if (M().items.some(it => dyn(it.id)?.hands && D.isGun(it.kind))) return true;
-    const c = chat();
-    for (let i = c.length - 1, k = 0; i >= 0 && k < 2; i--) { const m = c[i]; if (!m || m.extra?.type === 'comment') continue; k++; if (FIGHT_RE.test(plain(m.mes).slice(-2500))) return true; }
-    return false;
+    return !intimate() && D.fightIn(tails());
 }
-const CHASE_RE = /погон|преслед|оторвать|на хвосте|газ в пол|вираж|chase|pursuit/i;
-export function chasing() {
-    const c = chat();
-    for (let i = c.length - 1, k = 0; i >= 0 && k < 2; i--) { const m = c[i]; if (!m || m.extra?.type === 'comment') continue; k++; if (CHASE_RE.test(plain(m.mes).slice(-2500))) return true; }
-    return false;
-}
+export const chasing = () => !intimate() && D.chaseIn(tails());
 /** Кубик на ответ: один бросок на (что, номер будущего ответа) — свайп того же ответа видит тот же исход. */
 function rollOnce(key, fn) {
     const m = M();
@@ -1539,11 +1586,13 @@ function autoDice(type) {
 // ───────────── заметка модели ─────────────
 
 const holderOf = (it) => dyn(it.id)?.holder || it.owner;
-function personLine(who) {
+function personLine(who, calm = false) {
     const W = world();
     // 0.6: сначала то, что в руках и на теле, потом сумки и что в них (в сумке — не под рукой)
     const rank = (it) => { const x = W.items.get(it.id); return x?.hands ? 0 : x?.in ? 3 : isBag(it) ? 2 : D.isGun(it.kind) ? 1 : 1.5; };
-    const list = carried(who).sort((a, b) => rank(a) - rank(b));
+    // 0.7: в мирной сцене — только то, чем можно воспользоваться: оружие, заряженное, в руках, сумки. Подошвы ботинок и
+    // кольцо с маячком в душе не нужны — они вернутся с первым выстрелом.
+    const list = carried(who).filter(it => !calm || !(it.gadget && !it.gadget.max && !W.items.get(it.id)?.hands && !D.isGun(it.kind))).sort((a, b) => rank(a) - rank(b));
     if (!list.length) return '';
     const parts = list.slice(0, 10).map(it => {
         const s = W.items.get(it.id);
@@ -1612,11 +1661,13 @@ export function promptNote(type) {
     const parts = [];
     const here = inScene();
     const fight = fighting();
-    const lines = here.map(personLine).filter(Boolean);
-    const veh = vehLine();
+    const quiet = !fight && c.prompt !== 'always';
+    const intim = quiet && intimate();
+    const lines = intim ? [] : here.map(w => personLine(w, quiet)).filter(Boolean);
+    const veh = intim ? [] : vehLine();
     const suits = suitLines();
     const dice = autoDice(type);
-    if (lines.length && (fight || c.prompt === 'always' || here.length)) {
+    if (lines.length) {
         parts.push(`[Боекомплект (Ангар) — что у кого с собой прямо сейчас:\n${lines.join('\n')}${fight ? `\n${D.RULES}` : ''}]`);
         if (fight) {
             const g = here.flatMap(gadgetLines);
@@ -1643,9 +1694,9 @@ ang — оружие, патроны, техника, костюмы и лабо
 {"fire":[{"id":"","n":1}],"reload":[""],"draw":[""],"holster":[""],"give":[{"id":"","to":""}],"take":[{"id":"","who":""}],"drop":[{"id":"","where":""}],"dirty":[""],"clean":[""],"jam":[""],"break":[""],"use":[{"id":"","n":1}],"veh":[{"id":"","fuel":0,"dmg":{},"where":"","driver":"","burn":0}],"suit":[{"id":"","dmg":{},"worn":true,"where":"","st":""}],"lab":[{"id":"","note":""}],"newlab":"","seen":[{"kind":"","name":"","who":""}]}
 fire — выстрелы из ствола (id из списка): «выстрелил» — 1, «дважды» — 2, «очередь» — 5–10, «опустошил магазин» — сколько там было; брошенная граната или выстрел из гаджета — тоже fire. reload — перезарядил. draw / holster — достал / убрал. give — отдал кому; take — взял, подобрал; drop — бросил, потерял, отобрали (where — где осталось). dirty — ствол в грязи, воде, песке; clean — почистил; jam — заклинило по тексту; break — сломалось. use — гаджет потратил заряды (n). veh — машина, мотоцикл, катер, джет, корабль: fuel — сколько бака ушло, отрицательное число в % (по городу −3…−8, за город −15…−30, полёт −10…−40), dmg — урон по зонам 0–100 (перед, зад, left, right, roof, glass, tires, engine; у корабля hull, engines, warp, life, shields, systems), where — где теперь стоит, driver — кто за рулём, burn — засветка +10…+40 (камеры, погоня, номера видели). suit — костюм: dmg по зонам (head, torso, arms, legs, systems), worn true/false — надели/сняли, where — где лежит, st — intact|damaged|repair|lost. lab — по каким проектам работали (id), note 4–12 слов. newlab — название нового изобретения, если его начали. seen — оружие, гаджеты, броня или техника, которых НЕТ в списке, но они появились у кого-то в посте: kind (pistol|revolver|smg|rifle|sniper|shotgun|knife|melee|throw|explosive|nonlethal|gadget|armor|car|bike|truck|boat|jet|ship), name — как в тексте, who — у кого.`;
 
-const VEH_RE = /машин|тачк|авто|руль|рулём|газ[уа]?\b|тормоз|мотоцикл|байк|джип|фургон|грузовик|катер|лодк|джет|квинджет|корабл|скиталец|скитальц|бак\b|бензин|заправ|гараж|парковк|колес|шин[аыу]|фар[аыу]|car|bike|jet|ship/i;
+const VEH_RE = /машин|тачк|авто|руль|рулём|газ[уа]?\b|тормоз|мотоцикл|байк|джип|фургон|грузовик|катер|лодк|джет|квинджет|корабл|скиталец|скитальц|бак(?![а-яёa-z0-9])|бензин|заправ|гараж|парковк|колес|шин[аыу]|фар[аыу]|car|bike|jet|ship/i;
 const SUIT_RE = /костюм|броня|бронекостюм|маск[аеуи]|шлем|скафандр|снаряжени|экипировк|солярис|suit|armou?r|helmet/i;
-const LAB_RE = /лаборатор|лаб[аеуы]\b|прототип|изобрет|чертёж|чертеж|паяльн|схем[аеуы]|опыт|эксперимент|разработк|мастерск|прибор|верстак|lab\b/i;
+const LAB_RE = /лаборатор|лаб[аеуы](?![а-яёa-z0-9])|прототип|изобрет|чертёж|чертеж|паяльн|схем[аеуы]|опыт|эксперимент|разработк|мастерск|прибор|верстак|lab\b/i;
 export function chronHook(i = lastIndex()) {
     const c = cfg();
     if (!c.on || !c.chron || !hasChat()) return null;
